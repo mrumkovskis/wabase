@@ -2,6 +2,7 @@
 
 - [Handlers](#handlers)
   - [Tresql parameters](#tresql-parameters)
+    - [Request body](#request-body)
   - [Handler implementation](#handler-implementation)
   - [Handler aliases](#handler-aliases)
 - [Provided handlers](#provided-handlers)
@@ -88,6 +89,7 @@ Bind variables available in the expression:
   and used in any order, request parameters cannot override it)
 - action environment – application state, session, `:current_user`
   (request parameters cannot override these either)
+- `:__body` – decoded request body, see [Request body](#request-body)
 
 The result is converted to the handler parameter type:
 
@@ -98,6 +100,14 @@ The result is converted to the handler parameter type:
 | `Array`/`Seq` of `Dto` or maps | all rows |
 | `Iterator`, `Result` | not supported – the result is closed after evaluation |
 
+A DML expression (insert, update, delete) gives the inserted id if available, otherwise the
+affected row count.
+
+Each tresql parameter is evaluated in its own transaction, which is committed after the
+evaluation, or rolled back if it fails. It is not part of a transaction of the handler, other
+parameters or the rest of the chain – a later failure does not roll back the changes. Use view
+actions (`doAction`) for data changes which need validation, auditing or a common transaction.
+
 Child queries with a database prefix (`|db:…`) get a connection to that
 database.
 
@@ -106,6 +116,35 @@ Example:
 ```yaml
 on: /greet/(\w+)
 do: greet('Hello ' || :name || ' from ' || $1, :current_user.name)
+```
+
+#### Request body
+
+If a tresql parameter references `:__body`, the request body is read and decoded before the
+handler is invoked, and bound to `:__body`:
+
+- JSON or CBOR body – map, array or scalar value, for example `:__body.name` for an object,
+  `id in (:__body)` for an array
+- `application/x-www-form-urlencoded` or `multipart/form-data` – map of form fields
+- empty body – `null`. `:__body.name?` is then undefined, `:__body.name` is bound to `null`
+
+Request parameters cannot override `:__body`. The body is read only if `:__body` is referenced in
+the expression itself, not in a tresql macro it calls.
+
+The body is read into memory. The entity size limit applies – pekko
+`pekko.http.server.parsing.max-content-length` or a limit set earlier in the chain by
+`withReqMaxContentSize` or `withViewReqMaxContentSize`. A larger body fails with `413`. The
+read must complete within the request timeout (`Timeout-Access` header, can be changed by
+`withReqTimeout` or `withViewReqTimeout`), or, if the request timeout is infinite, within
+`app.strict-entity-timeout` (default `pekko.http.server.idle-timeout`).
+
+After the body is read, the handler and the rest of the chain get the request with an
+in-memory (strict) entity, so it can be decoded again, for example by a `Map[String, Any]`
+handler parameter or by `doAction`.
+
+```yaml
+on: POST /person/(\w+)/rename
+do: withReqMaxContentSize('64k') rename($1, :__body.name)
 ```
 
 ### Handler implementation

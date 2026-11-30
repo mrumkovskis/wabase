@@ -39,6 +39,10 @@ class TestAppLogMessageNoiseDetector extends EventEvaluatorBase[ILoggingEvent] {
     // WabaseServiceSpecs tresql handler args fail on purpose
     "[GET /tresql-arg/iterator]",
     "[GET /tresql-arg/dto-many]",
+    // WabaseServiceSpecs request handler with invalid max content size on purpose
+    "[POST /req-size-limit/invalid]",
+    // WabaseServiceSpecs request timeout handler without Timeout-Access header on purpose
+    "request timeout 30s is specified, however no request-timeout http header is set",
     "Error during processing of request: 'Action: extract_parts_test2.insert",
     "request timeout is defined for view person_health, however",
     "Failed to release savepoint on db connection",

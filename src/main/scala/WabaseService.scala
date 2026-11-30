@@ -6,22 +6,23 @@ import AppMetadata._
 import com.typesafe.scalalogging.Logger
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.http.scaladsl.marshalling.ToResponseMarshallable
-import org.apache.pekko.http.scaladsl.model.headers.{Allow, Cookie, EntityTag, HttpCookie, `Set-Cookie`}
+import org.apache.pekko.http.scaladsl.model.headers.{Allow, Cookie, EntityTag, HttpCookie, `Set-Cookie`, `Timeout-Access`}
 import org.apache.pekko.http.scaladsl.model.HttpCharsets.`UTF-8`
 import org.apache.pekko.http.scaladsl.model.{ContentType, ContentTypes, DateTime, HttpEntity, HttpHeader, HttpMessage, HttpMethod, HttpRequest, HttpResponse, StatusCode, StatusCodes, Uri, MediaType => PekkoMediaType}
 import org.apache.pekko.http.scaladsl.unmarshalling.Unmarshaller
 import org.mojoz.metadata.ViewDef
 import org.slf4j.LoggerFactory
-import org.tresql.{ArrayResult, Query, Result, SingleValueResult, ast}
+import org.tresql.{ArrayResult, DMLResult, Query, Result, RowLike, SingleValueResult, ast}
 import org.tresql.parsing.QueryParsers
 import org.wabase.AppMetadata.{Action, RouteDef}
 import org.wabase.swagger.WabaseSwaggerGenerator
-import org.wabase.WabaseService.{Wabase, extractParams, pathSegments}
+import org.wabase.WabaseService.{Wabase, extractParams, pathSegments, strictBody}
 import org.wabase.ds.QueryTimeout
 
 import scala.annotation.tailrec
 import scala.collection.concurrent.TrieMap
 import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.duration.FiniteDuration
 import scala.jdk.CollectionConverters._
 import scala.reflect.ClassTag
 import scala.util.Try
@@ -338,6 +339,34 @@ object WabaseService extends Loggable {
     Unmarshaller.stringUnmarshaller(req.entity)
   }
 
+  /** Fallback for [[strictEntityTimeout]] when request has no `Timeout-Access` header
+    * (`pekko.http.server.request-timeout` is infinite). Configuration key `app.strict-entity-timeout`. */
+  lazy val StrictEntityTimeoutFallback: FiniteDuration =
+    FiniteDuration(config.getDuration("app.strict-entity-timeout").toNanos, java.util.concurrent.TimeUnit.NANOSECONDS)
+
+  /** Timeout for making request entity strict - current request timeout from `Timeout-Access` header
+    * (reflects updates by `withReqTimeout`, `withViewReqTimeout`) if it is finite, otherwise [[StrictEntityTimeoutFallback]]. */
+  def strictEntityTimeout(ctx: WabaseRequestContext): FiniteDuration =
+    ctx.req.header[`Timeout-Access`].map(_.timeoutAccess.timeout).collect {
+      case fd: FiniteDuration => fd
+    }.getOrElse(StrictEntityTimeoutFallback)
+
+  /** Makes request entity strict and decodes it with [[toAnyEntityDecoder]].
+    * Returns context with strict entity, so entity can be consumed again further down the handler chain,
+    * and decoded body - `Map` or `Seq` or scalar, or null if entity is empty.
+    * Entity size limit (pekko `max-content-length` or set by `withReqMaxContentSize`, `withViewReqMaxContentSize`)
+    * is enforced. */
+  def strictBody(ctx: WabaseRequestContext): Future[(WabaseRequestContext, Any)] = {
+    implicit val system: ActorSystem = ctx.as
+    implicit val ec: ExecutionContext = system.dispatcher
+    if (ctx.req.entity.isKnownEmpty()) Future.successful((ctx, null))
+    else ctx.req.entity.toStrict(strictEntityTimeout(ctx)).flatMap { strict =>
+      val strictCtx = ctx.copy(req = ctx.req.withEntity(strict))
+      if (strict.data.isEmpty) Future.successful((strictCtx, null))
+      else toAnyEntityDecoder(strictCtx).map(strictCtx -> _)
+    }
+  }
+
   def toMapEntityDecoder(ctx: WabaseRequestContext): Future[Map[String, Any]] =
     toAnyEntityDecoder(ctx).mapTo[Map[String, Any]]
 
@@ -379,24 +408,47 @@ object WabaseService extends Loggable {
   }
 
   def buildRequestHandler(cn: String, fn: String,
-                          invocationArgs: List[WabaseRequestContext => InvocationParameterFun],
+                          invocationArgs: List[HandlerArgs.HandlerArgResolver],
                           ih: RequestHandler): RequestHandler = wrc => {
     wrc.logger.debug(s"Invoking handler $cn.$fn for request: ${wrc.req}")
     implicit val ec: ExecutionContext = wrc.as.dispatcher
     def missingHandlerError = sys.error(s"Handler argument missing for invocation: '$cn.$fn'")
-    val (paramList, paramFunction) = handlerParameters(wrc, ih, invocationArgs, missingHandlerError)
-    val result = invokeFunction(cn, fn, paramFunction orElse invocationParameterFun(paramList))
-    handlerResult(wrc, result).flatMap {
-      case c: WabaseRequestContext => if (ih == null) missingHandlerError else ih(c)
-      case r: HttpResponse => Future.successful(r)
-      case h: RequestHandler@unchecked => h(wrc)
+    def invoke(w: WabaseRequestContext, pfs: List[InvocationParameterFun]): Future[HttpResponse] = {
+      val (paramList, paramFunction) = handlerParameters(w, ih, pfs, missingHandlerError)
+      val result = invokeFunction(cn, fn, paramFunction orElse invocationParameterFun(paramList))
+      handlerResult(w, result).flatMap {
+        case c: WabaseRequestContext => if (ih == null) missingHandlerError else ih(c)
+        case r: HttpResponse => Future.successful(r)
+        case h: RequestHandler@unchecked => h(w)
+      }
+    }
+    /* Resolves handler args in order, passing context returned by previous arg resolver to the next one.
+     * Returned future is already completed if all arg resolvers return completed futures. */
+    def resolveArgs(w: WabaseRequestContext, args: List[HandlerArgs.HandlerArgResolver], acc: List[InvocationParameterFun])
+      : Future[(WabaseRequestContext, List[InvocationParameterFun])] = args match {
+      case Nil => Future.successful((w, acc.reverse))
+      case r :: rest =>
+        val f = r(w)
+        f.value match {
+          case Some(scala.util.Success((w2, pf))) => resolveArgs(w2, rest, pf :: acc)
+          case _ => f.flatMap { case (w2, pf) => resolveArgs(w2, rest, pf :: acc) }
+        }
+    }
+    if (invocationArgs.isEmpty) invoke(wrc, Nil)
+    else {
+      val resolved = resolveArgs(wrc, invocationArgs, Nil)
+      // avoid async boundary if args are resolved synchronously (no request body is read)
+      resolved.value match {
+        case Some(scala.util.Success((w, pfs))) => invoke(w, pfs)
+        case _ => resolved.flatMap { case (w, pfs) => invoke(w, pfs) }
+      }
     }
   }
 
   def handlerParameters(
     wrc: WabaseRequestContext,
     innerHandler: RequestHandler,
-    invocationArgs: List[WabaseRequestContext => InvocationParameterFun],
+    invocationArgs: List[InvocationParameterFun],
     missingHandlerError: => Nothing,
   ): (Seq[(Class[_], () => Any)], InvocationParameterFun) = {
     implicit val ec: ExecutionContext = wrc.as.dispatcher
@@ -418,10 +470,8 @@ object WabaseService extends Loggable {
       (classOf[String], () => toStringEntityDecoder(wrc)),
     )
 
-    val paramFunction = invocationArgs.map(_(wrc))
-      .foldLeft(PartialFunction.empty[InvocationParameter, Any])(_ orElse _) orElse
+    val paramFunction = invocationArgs.foldLeft(PartialFunction.empty[InvocationParameter, Any])(_ orElse _) orElse
       AppQuerease.dtoParameterFromMapF(() => toMapEntityDecoder(wrc))(wrc.wabase.qio)
-
     (paramList, paramFunction)
   }
 
@@ -492,11 +542,13 @@ object WabaseService extends Loggable {
 }
 
 object HandlerArgs extends QueryParsers {
+  type HandlerArgResolver = WabaseRequestContext => Future[(WabaseRequestContext, InvocationParameterFun)]
   sealed trait HandlerArg
   case class RegexGroupRef(nr: Int) extends HandlerArg
   case class StringArg(str: String) extends HandlerArg
   case class NumberArg(value: Long) extends HandlerArg
-  case class TresqlArg(tresql: String, groupRefs: List[Int] = Nil, dbs: List[ast.Db] = Nil) extends HandlerArg
+  case class TresqlArg(tresql: String, groupRefs: List[Int] = Nil, dbs: List[ast.Db] = Nil,
+                       useBody: Boolean = false) extends HandlerArg
   private val group_ref_regex = "\\$(\\d+)".r
   private def groupRefVarName(nr: Int) = s"__group_$nr"
   def groupRef: MemParser[RegexGroupRef] =  group_ref_regex ^^ {
@@ -510,16 +562,22 @@ object HandlerArgs extends QueryParsers {
   def parsArg(value: String): HandlerArg = {
     phrase(arg)(new CharSequenceReader(value)) match {
       case Success(r, _) => r
-      case _ => if (group_ref_regex.findFirstIn(value).isDefined) {
-        var groupRefs: List[Int] = Nil
-        val exp = transformer {
-          case ast.Obj(ast.Ident(List(gr)),null,null,null,false) if group_ref_regex.pattern.matcher(gr).matches() =>
-            val nr = gr.substring(1).toInt
-            groupRefs ::= nr
-            ast.Variable(groupRefVarName(nr), Nil, opt = false)
-        } (parseExp(value))
-        TresqlArg(exp.tresql, groupRefs.distinct.reverse)
-      } else TresqlArg(value)
+      case _ =>
+        val exp = parseExp(value)
+        val ta = if (group_ref_regex.findFirstIn(value).isDefined) {
+          var groupRefs: List[Int] = Nil
+          val trexp = transformer {
+            case ast.Obj(ast.Ident(List(gr)),null,null,null,false) if group_ref_regex.pattern.matcher(gr).matches() =>
+              val nr = gr.substring(1).toInt
+              groupRefs ::= nr
+              ast.Variable(groupRefVarName(nr), Nil, opt = false)
+          } (exp)
+          TresqlArg(trexp.tresql, groupRefs.distinct.reverse)
+        } else TresqlArg(value)
+        val useBody = traverser[Boolean](_ => {
+          case v: ast.Variable if v.variable == "__body" => true
+        }) (false)(exp)
+        ta.copy(useBody = useBody)
     }
   }
   def argValues(args: List[Action.Op]): List[HandlerArg] = args.map {
@@ -528,7 +586,7 @@ object HandlerArgs extends QueryParsers {
   }
   /** Parses args eagerly (once per route, see `WabaseService.requestHandlerChain`),
     * returns List of functions resolving arg values */
-  def argResolver(fn: String, args: List[Action.Op]): List[WabaseRequestContext => InvocationParameterFun] = {
+  def argResolver(fn: String, args: List[Action.Op]): List[HandlerArgResolver] = {
     val parsed = argValues(args)
     parsed.zipWithIndex.map { case (a, idx) =>
       a match {
@@ -540,50 +598,62 @@ object HandlerArgs extends QueryParsers {
     }
   }
 
-  private def paramFun(idx: Int, valueFun: WabaseRequestContext => Any): WabaseRequestContext => InvocationParameterFun =
-    wrc => { case (par, i) if idx == i => wrc.wabase.qe.convertToType(valueFun(wrc), par.getType) }
+  private def paramFun(idx: Int, valueFun: WabaseRequestContext => Any): HandlerArgResolver = wrc =>
+    Future.successful {
+      (wrc, { case (par, i) if idx == i => wrc.wabase.qe.convertToType(valueFun(wrc), par.getType) })
+    }
 
   private def resolveRegexGroupRefArg(nr: Int)(wrc: WabaseRequestContext) =
     WabaseService.pathMatchedGroups(wrc).flatMap(_.lift(nr - 1))
       .getOrElse(sys.error(
         s"Group nr '$nr' not found in route '${wrc.route.path}' for path '${wrc.req.uri.path}'"))
 
-  private def resolveTresqlArg(
-    idx: Int, fn: String, arg: TresqlArg
-  ): WabaseRequestContext => InvocationParameterFun = wrc => {
-    case (par, i) if idx == i =>
-      import wrc._
-      val extraDb = arg.dbs.map(d => DbAccessKey(d.db))
-      val rf = wabase.resourceFactory(null: ViewDef, wrc.logger.underlying.getName, queryTimeout)
-      wabase.withConn(template = rf.resources, extraDb = extraDb) { res =>
-        val applSt = Option(applicationState).getOrElse(ApplicationState(Map()))
-        val bindVars = extractParams(wrc) ++ Map("__path" -> pathSegments(req.uri.path)) ++ arg.groupRefs
-            .map { nr => groupRefVarName(nr) -> resolveRegexGroupRefArg(nr)(wrc) }.toMap ++
-          wabase.actionEnv(req, applSt, user)
-        val result = TresqlResult(Query(arg.tresql)(res.withParams(bindVars)))
-        val singleRow = classOf[Dto].isAssignableFrom(par.getType) || classOf[Map[_, _]].isAssignableFrom(par.getType)
-        def resToAny(tr: QuereaseResult) = tr match {
-          case TresqlResult(tr: Result[_]) => tr match {
-            case SingleValueResult(v) => v
-            case ar: ArrayResult[_] => ar.values.toVector
-            case r: Result[_] =>
-              val rows = r.toListOfMaps
-              if (!singleRow) rows else rows match {
-                case Nil        => null
-                case row :: Nil => row
-                case _          => sys.error(s"Handler arg ${i + 1} of $fn expects single row, got ${rows.size} rows")
-              }
+  private def resolveTresqlArg(idx: Int, fn: String, arg: TresqlArg): HandlerArgResolver = wrc => {
+    val extraDb = arg.dbs.map(d => DbAccessKey(d.db))
+    def paramFun(ctx: WabaseRequestContext, bodyVars: Map[String, Any]): InvocationParameterFun = {
+      case (par, i) if idx == i =>
+        import ctx._
+        val rf = wabase.resourceFactory(null: ViewDef, ctx.logger.underlying.getName, queryTimeout)
+        // own transaction, so that dml statements are committed
+        wabase.newTransaction(template = rf.resources, extraDb = extraDb) { res =>
+          val applSt = Option(applicationState).getOrElse(ApplicationState(Map()))
+          val bindVars = extractParams(ctx) ++ bodyVars ++ Map("__path" -> pathSegments(req.uri.path)) ++
+            arg.groupRefs.map { nr => groupRefVarName(nr) -> resolveRegexGroupRefArg(nr)(ctx) }.toMap ++
+            wabase.actionEnv(req, applSt, user)
+          Query(arg.tresql)(res.withParams(bindVars)) match {
+            // dml statement - inserted id if available, otherwise affected row count
+            case dml: DMLResult => wabase.qe.convertToType(dml.id orElse dml.count getOrElse 0, par.getType)
+            case r => queryResultToParam(wabase, r, par, i)
           }
-          case x => sys.error(s"Unexpected result type for handler arg of $fn: $x")
         }
-        AppQuerease.explicitInvocationParameter(result, i, fn)(
-          wabase.qe, qr => Future.successful(resToAny(qr)))(wabase.executionContext, wabase.qio)
-          .andThen {
-            case r@(_: Result[_] | _: QuereaseResult) => sys.error(s"Argument $r, not supported for function $fn, since result will be closed. " +
-              s"Please use Seq[Map[String, Any]] argument i.e. result.toListOfMaps")
-            case x => x
-          } (par -> i)
+    }
+    def queryResultToParam(wabase: Wabase, result: Result[RowLike], par: java.lang.reflect.Parameter, i: Int): Any = {
+      val singleRow = classOf[Dto].isAssignableFrom(par.getType) || classOf[Map[_, _]].isAssignableFrom(par.getType)
+      def resToAny(tr: QuereaseResult) = tr match {
+        case TresqlResult(tr: Result[_]) => tr match {
+          case SingleValueResult(v) => v
+          case ar: ArrayResult[_] => ar.values.toVector
+          case r: Result[_] =>
+            val rows = r.toListOfMaps
+            if (!singleRow) rows else rows match {
+              case Nil        => null
+              case row :: Nil => row
+              case _          => sys.error(s"Handler arg ${i + 1} of $fn expects single row, got ${rows.size} rows")
+            }
+        }
+        case x => sys.error(s"Unexpected result type for handler arg of $fn: $x")
       }
+      AppQuerease.explicitInvocationParameter(TresqlResult(result), i, fn)(
+        wabase.qe, qr => Future.successful(resToAny(qr)))(wabase.executionContext, wabase.qio)
+        .andThen {
+          case r@(_: Result[_] | _: QuereaseResult) => sys.error(s"Argument $r, not supported for function $fn, since result will be closed. " +
+            s"Please use Seq[Map[String, Any]] argument i.e. result.toListOfMaps")
+          case x => x
+        } (par -> i)
+    }
+    if (arg.useBody)
+      strictBody(wrc).map { case (ctx, body) => (ctx, paramFun(ctx, Map("__body" -> body))) }(wrc.as.dispatcher)
+    else Future.successful((wrc, paramFun(wrc, Map.empty)))
   }
 }
 

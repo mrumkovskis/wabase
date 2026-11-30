@@ -1,9 +1,12 @@
 package org.wabase
 
 import org.apache.pekko.actor.ActorSystem
+import org.apache.pekko.http.javadsl.{model => jm}
+import org.apache.pekko.http.scaladsl.TimeoutAccess
 import org.apache.pekko.http.scaladsl.client.RequestBuilding
 import org.apache.pekko.http.scaladsl.client.RequestBuilding.{Get, Head, Options, Post, Put}
 import org.apache.pekko.http.scaladsl.model.headers.{Allow, BasicHttpCredentials, Cookie, HttpCookiePair, `Set-Cookie`}
+import org.apache.pekko.japi.{Function => JFunction}
 import org.apache.pekko.http.scaladsl.model.{HttpEntity, HttpMethod, HttpMethods, HttpRequest, HttpResponse, RequestEntity, StatusCodes, Uri}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -11,6 +14,7 @@ import org.wabase.WabaseService.MediaTypes
 import org.wabase.handlers.CSRFException
 
 import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.duration.Duration
 
 class WabaseServiceSpecs extends AnyFlatSpec with Matchers {
 
@@ -40,6 +44,19 @@ class WabaseServiceSpecs extends AnyFlatSpec with Matchers {
   protected def statusAndEntityForRequest(req: HttpRequest, decoder: String => Any = identity) = {
     val resp = response(req)
     (resp.status, decoder(entity(resp)))
+  }
+
+  @annotation.nowarn("msg=japi") // TimeoutAccess interface requires deprecated japi.Function
+  class RecordingTimeoutAccess extends TimeoutAccess {
+    var timeout: Duration = Duration.Inf
+    def updateTimeout(t: Duration): Unit = timeout = t
+    def updateTimeout(t: java.time.Duration): Unit = timeout = Duration.fromNanos(t.toNanos)
+    def updateHandler(h: HttpRequest => HttpResponse): Unit = ()
+    def updateHandler(h: JFunction[jm.HttpRequest, jm.HttpResponse]): Unit = ()
+    def update(t: Duration, h: HttpRequest => HttpResponse): Unit = timeout = t
+    def update(t: Duration, h: JFunction[jm.HttpRequest, jm.HttpResponse]): Unit = timeout = t
+    def update(t: java.time.Duration, h: JFunction[jm.HttpRequest, jm.HttpResponse]): Unit =
+      timeout = Duration.fromNanos(t.toNanos)
   }
 
   it should "do wabase service routes" in {
@@ -224,6 +241,66 @@ class WabaseServiceSpecs extends AnyFlatSpec with Matchers {
     response(Get("/tresql-arg/iterator")).status shouldBe StatusCodes.InternalServerError
   }
 
+  it should "resolve tresql handler args with request body" in {
+    import org.apache.pekko.http.scaladsl.model.{ContentTypes, FormData}
+    import org.apache.pekko.stream.scaladsl.Source
+    import org.apache.pekko.util.ByteString
+    // streamed entity can be consumed only once unless made strict
+    def streamed(s: String) = HttpEntity.Default(ContentTypes.`application/json`, s.length,
+      Source(s.grouped(4).map(ByteString(_)).toList))
+    val body = encodeJs(Map("name" -> "Ann", "dept" -> "Sales"))
+    def post(uri: String, entity: RequestEntity = streamed(body)) = entityForRequest(Post(uri, entity))
+
+    post("/tresql-arg/body/scalar") shouldBe "Ann from Sales / b"
+    // request parameter does not override body
+    post("/tresql-arg/body/scalar?__body=evil") shouldBe "Ann from Sales / b"
+    post("/tresql-arg/body/two-args") shouldBe "Ann / Sales"
+    post("/tresql-arg/body/scalar", FormData("name" -> "Bob", "dept" -> "IT").toEntity) shouldBe "Bob from IT / b"
+    entityForRequest(Post("/tresql-arg/body/array", streamed(encodeJs(List(1, 3)))), decodeJs) shouldBe
+      List(Map("id" -> 1, "name" -> "x"), Map("id" -> 3, "name" -> "z"))
+
+    post("/tresql-arg/body/and-entity") shouldBe s"Ann / $body"
+    post("/tresql-arg/no-body/and-entity?name=Q") shouldBe s"xQ / $body"
+    post("/tresql-arg/body/inner-handler") shouldBe s"from_body=Ann / $body"
+
+    post("/tresql-arg/body/optional") shouldBe "Hello Ann / o"
+    post("/tresql-arg/body/optional", HttpEntity.Empty) shouldBe "Hello nobody / o"
+    // non optional variable of missing body is bound to null, sql concatenation with null gives null
+    post("/tresql-arg/body/required", HttpEntity.Empty) shouldBe "null / r"
+
+    post("/tresql-arg/body/size-limit", encodeJs(Map("name" -> "Ann"))) shouldBe "Ann / l"
+    response(Post("/tresql-arg/body/size-limit", streamed(body))).status shouldBe StatusCodes.ContentTooLarge
+  }
+
+  it should "execute dml in tresql handler args" in {
+    import org.mojoz.metadata.out.DdlGenerator
+    // in-memory database of default pool is shared with other specs, create only this spec's table
+    val ddl = DdlGenerator.hsqldb().schema(wa.qe.tableMetadata.tableDefs.filter(_.name == "service_specs_person"))
+    wa.newTransaction() { res =>
+      ddl.split(";\\s+").filter(_.trim.nonEmpty).foreach { sql =>
+        val st = res.conn.createStatement
+        try st.execute(sql) finally st.close()
+      }
+    }
+
+    def people(dept: String) = callRoute(s"/tresql-arg/person?dept=$dept", decoder = decodeJs)
+    def send(method: HttpMethod, uri: String, data: Map[String, Any] = null) =
+      entityForRequest(HttpRequest(method, uri, entity = if (data == null) HttpEntity.Empty else encodeJs(data)))
+
+    send(HttpMethods.POST, "/tresql-arg/person", Map("id" -> 1, "name" -> "Ann", "dept" -> "Sales")) shouldBe "1 / inserted"
+    send(HttpMethods.POST, "/tresql-arg/person", Map("id" -> 2, "name" -> "Bob", "dept" -> "Sales")) shouldBe "1 / inserted"
+    people("Sales") shouldBe List(
+      Map("id" -> 1, "name" -> "Ann", "dept" -> "Sales"), Map("id" -> 2, "name" -> "Bob", "dept" -> "Sales"))
+
+    send(HttpMethods.PUT, "/tresql-arg/person", Map("id" -> 2, "name" -> "Bobby", "dept" -> "IT")) shouldBe "1 / updated"
+    people("Sales") shouldBe List(Map("id" -> 1, "name" -> "Ann", "dept" -> "Sales"))
+    people("IT") shouldBe List(Map("id" -> 2, "name" -> "Bobby", "dept" -> "IT"))
+
+    send(HttpMethods.DELETE, "/tresql-arg/person/1") shouldBe "1 / deleted"
+    send(HttpMethods.DELETE, "/tresql-arg/person/1") shouldBe "0 / deleted"
+    people("Sales") shouldBe Nil
+  }
+
   it should "resolve single row tresql handler args to dto and map" in {
     callRoute("/tresql-arg/dto") shouldBe "1:x"
     callRoute("/tresql-arg/map", decoder = decodeJs) shouldBe Map("id" -> 1, "name" -> "x")
@@ -289,23 +366,8 @@ class WabaseServiceSpecs extends AnyFlatSpec with Matchers {
   }
 
   it should "update request timeout with request handlers" in {
-    import org.apache.pekko.http.scaladsl.TimeoutAccess
     import org.apache.pekko.http.scaladsl.model.headers.`Timeout-Access`
-    import org.apache.pekko.http.javadsl.{model => jm}
-    import org.apache.pekko.japi.{Function => JFunction}
     import scala.concurrent.duration._
-    @annotation.nowarn("msg=japi") // TimeoutAccess interface requires deprecated japi.Function
-    class RecordingTimeoutAccess extends TimeoutAccess {
-      var timeout: Duration = Duration.Inf
-      def updateTimeout(t: Duration): Unit = timeout = t
-      def updateTimeout(t: java.time.Duration): Unit = timeout = Duration.fromNanos(t.toNanos)
-      def updateHandler(h: HttpRequest => HttpResponse): Unit = ()
-      def updateHandler(h: JFunction[jm.HttpRequest, jm.HttpResponse]): Unit = ()
-      def update(t: Duration, h: HttpRequest => HttpResponse): Unit = timeout = t
-      def update(t: Duration, h: JFunction[jm.HttpRequest, jm.HttpResponse]): Unit = timeout = t
-      def update(t: java.time.Duration, h: JFunction[jm.HttpRequest, jm.HttpResponse]): Unit =
-        timeout = Duration.fromNanos(t.toNanos)
-    }
     def timeoutAfter(timeout: Any): Duration = {
       val ta = new RecordingTimeoutAccess
       val ctx = WabaseRequestContext(null, Get("/").addHeader(`Timeout-Access`(ta)))
@@ -322,6 +384,56 @@ class WabaseServiceSpecs extends AnyFlatSpec with Matchers {
     // no Timeout-Access header - warning is logged, context returned unchanged
     val ctx = WabaseRequestContext(null, Get("/"), logger = com.typesafe.scalalogging.Logger("timeout-test"))
     handlers.RequestHandlers.withReqTimeout("30s", ctx) shouldBe ctx
+  }
+
+  it should "resolve strict entity timeout" in {
+    import org.apache.pekko.http.scaladsl.model.headers.`Timeout-Access`
+    import scala.concurrent.duration._
+    def ctx(timeout: Option[Duration]) = {
+      val req = timeout.map { t =>
+        val ta = new RecordingTimeoutAccess
+        ta.timeout = t
+        Get("/").addHeader(`Timeout-Access`(ta))
+      }.getOrElse(Get("/"))
+      WabaseRequestContext(null, req)
+    }
+    val fallback = config.getDuration("pekko.http.server.idle-timeout").toMillis.millis
+    WabaseService.StrictEntityTimeoutFallback shouldBe fallback
+    WabaseService.strictEntityTimeout(ctx(None)) shouldBe fallback
+    WabaseService.strictEntityTimeout(ctx(Some(Duration.Inf))) shouldBe fallback
+    WabaseService.strictEntityTimeout(ctx(Some(30.seconds))) shouldBe 30.seconds
+    val updated = handlers.RequestHandlers.withReqTimeout("45s", ctx(Some(30.seconds)))
+    WabaseService.strictEntityTimeout(updated) shouldBe 45.seconds
+  }
+
+  it should "make request entity strict and decode body" in {
+    import org.apache.pekko.http.scaladsl.model.{ContentTypes, EntityStreamSizeException, FormData}
+    import org.apache.pekko.stream.scaladsl.Source
+    import org.apache.pekko.util.ByteString
+    import scala.concurrent.Await
+    import scala.concurrent.duration._
+    def await[T](f: Future[T]) = Await.result(f, 5.seconds)
+    def streamed(s: String) = HttpEntity.Default(ContentTypes.`application/json`, s.length,
+      Source(s.grouped(4).map(ByteString(_)).toList))
+    def body(entity: RequestEntity) =
+      await(WabaseService.strictBody(WabaseRequestContext(wa, Post("/", entity), as = as)))
+
+    val json = encodeJs(Map("id" -> 1, "name" -> "John"))
+    val (strictCtx, mapBody) = body(streamed(json))
+    mapBody shouldBe Map("id" -> 1, "name" -> "John")
+    strictCtx.req.entity.isStrict shouldBe true
+    // strict entity can be consumed again
+    await(WabaseService.toMapEntityDecoder(strictCtx)) shouldBe Map("id" -> 1, "name" -> "John")
+    await(WabaseService.strictBody(strictCtx))._2 shouldBe Map("id" -> 1, "name" -> "John")
+
+    body(streamed(encodeJs(List(1, 2, 3))))._2 shouldBe List(1, 2, 3)
+    body(FormData("a" -> "1", "b" -> "x").toEntity)._2 shouldBe Map("a" -> "1", "b" -> "x")
+
+    val emptyCtx = WabaseRequestContext(wa, Post("/"), as = as)
+    await(WabaseService.strictBody(emptyCtx)) shouldBe ((emptyCtx, null))
+    assert(body(HttpEntity.Chunked.fromData(ContentTypes.`application/json`, Source.empty))._2 == null)
+
+    intercept[EntityStreamSizeException](body(streamed(json).withSizeLimit(8)))
   }
 
   it should "handle http head method" in {
@@ -441,6 +553,9 @@ object WabaseTestHandlers {
   def tresqlDtoArg(d: View1) = Option(d).map(d => s"${d.id}:${d.name}").getOrElse("no row")
   def tresqlMapArg(m: Map[String, Any]) = ResultEncoder.encodeAnyToJsonString(m)
   def tresqlIteratorArg(it: Iterator[_]) = "unreachable"
+  def tresqlArgAndEntity(s: String, entity: Map[String, Any]) = s"$s / ${ResultEncoder.encodeAnyToJsonString(entity)}"
+  def tresqlBodyToQuery(name: String, uri: Uri): Uri = uri.withQuery(Uri.Query("from_body" -> name))
+  def queryAndEntity(uri: Uri, entity: Map[String, Any]) = s"${uri.rawQueryString.getOrElse("")} / ${ResultEncoder.encodeAnyToJsonString(entity)}"
 
   def errorHandler(ctx: WabaseRequestContext): WabaseService.ErrorHandler = {
     ({

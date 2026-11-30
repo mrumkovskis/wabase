@@ -147,6 +147,50 @@ do:       org.wabase.WabaseTestHandlers.tresqlAnyArg({1 id, 'x' name})
 on:       /tresql-arg/dto-array
 do:       org.wabase.WabaseTestHandlers.tresqlDtoArrayArg({1 id, 'x' name})
 
+# request body via :__body
+on:       POST /tresql-arg/body/scalar
+do:       org.wabase.WabaseTestHandlers.tresqlScalarArg(:__body.name || ' from ' || :__body.dept, 'b')
+
+on:       POST /tresql-arg/body/two-args
+do:       org.wabase.WabaseTestHandlers.tresqlScalarArg(:__body.name, :__body.dept)
+
+on:       POST /tresql-arg/body/array
+do:       org.wabase.WabaseTestHandlers.tresqlAnyArg(({1 id, 'x' name} ++ {2 id, 'y' name} ++ {3 id, 'z' name}) r [r.id in (:__body)] {r.id, r.name}#(1))
+
+on:       POST /tresql-arg/body/optional
+do:       org.wabase.WabaseTestHandlers.tresqlScalarArg(if_defined_or_else(:__body.name?, 'Hello ' || :__body.name, 'Hello nobody'), 'o')
+
+on:       POST /tresql-arg/body/required
+do:       org.wabase.WabaseTestHandlers.tresqlScalarArg('Hello ' || :__body.name, 'r')
+
+# body is readable again by handler map parameter
+on:       POST /tresql-arg/body/and-entity
+do:       org.wabase.WabaseTestHandlers.tresqlArgAndEntity(:__body.name)
+
+# tresql arg not using body does not consume it
+on:       POST /tresql-arg/no-body/and-entity
+do:       org.wabase.WabaseTestHandlers.tresqlArgAndEntity('x' || :name)
+
+# body is readable again by inner handler after context transformation (handler returns Uri)
+on:       POST /tresql-arg/body/inner-handler
+do:       org.wabase.WabaseTestHandlers.tresqlBodyToQuery(:__body.name) org.wabase.WabaseTestHandlers.queryAndEntity
+
+on:       POST /tresql-arg/body/size-limit
+do:       withReqMaxContentSize('16b') org.wabase.WabaseTestHandlers.tresqlScalarArg(:__body.name, 'l')
+
+# dml in tresql args, committed in own transaction
+on:       POST /tresql-arg/person
+do:       org.wabase.WabaseTestHandlers.tresqlScalarArg(+service_specs_person {id, name, dept} [:__body.id, :__body.name, :__body.dept], 'inserted')
+
+on:       PUT /tresql-arg/person
+do:       org.wabase.WabaseTestHandlers.tresqlScalarArg(=service_specs_person [id = :__body.id] {name = :__body.name, dept = :__body.dept}, 'updated')
+
+on:       DELETE /tresql-arg/person/(\d+)
+do:       org.wabase.WabaseTestHandlers.tresqlScalarArg(-service_specs_person [id = $1], 'deleted')
+
+on:       GET /tresql-arg/person
+do:       org.wabase.WabaseTestHandlers.tresqlAnyArg(service_specs_person [dept = :dept] {id, name, dept}#(id))
+
 on:       /tresql-arg/dto
 do:       org.wabase.WabaseTestHandlers.tresqlDtoArg({1 id, 'x' name})
 
@@ -295,3 +339,10 @@ key: name
 get:
 - res = if {:name = null} 'name is null' else 'name = ' || :name
 - as any :res
+
+
+table:   service_specs_person
+columns:
+- id
+- name      32
+- dept      32
