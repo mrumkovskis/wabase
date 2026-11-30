@@ -347,7 +347,8 @@ object WabaseService extends Loggable {
           case x => throw new IllegalArgumentException(s"Custom decoder must return Map[String, Any], instead got: $x")
         }
       case AppMetadata.NoneDecoder => Future.successful(Map())
-      case _ => req.entity.discardBytes().future.map(_ => Map())
+      // non-body action: unconsumed entity is cancelled by pekko, no need to drain it
+      case _ => Future.successful(Map())
     }
   }
 
