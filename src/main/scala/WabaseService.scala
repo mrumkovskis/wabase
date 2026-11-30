@@ -6,7 +6,7 @@ import AppMetadata._
 import com.typesafe.scalalogging.Logger
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.http.scaladsl.marshalling.ToResponseMarshallable
-import org.apache.pekko.http.scaladsl.model.headers.{Allow, Cookie, EntityTag, HttpCookie, `Set-Cookie`, `Timeout-Access`}
+import org.apache.pekko.http.scaladsl.model.headers.{Allow, Cookie, EntityTag, HttpCookie, `Set-Cookie`}
 import org.apache.pekko.http.scaladsl.model.HttpCharsets.`UTF-8`
 import org.apache.pekko.http.scaladsl.model.{ContentType, ContentTypes, DateTime, HttpEntity, HttpHeader, HttpMessage, HttpMethod, HttpRequest, HttpResponse, StatusCode, StatusCodes, Uri, MediaType => PekkoMediaType}
 import org.apache.pekko.http.scaladsl.unmarshalling.Unmarshaller
@@ -291,27 +291,6 @@ object WabaseService extends Loggable {
     else Option(context.wabase.createResultFilter(context.action, context.viewName, params)(context.logger))
       .map(context.withResultFilter)
       .getOrElse(context)
-  }
-
-  def withReqMaxContentSize(ctx: WabaseRequestContext): WabaseRequestContext = {
-    if (ctx.viewName == null) ctx else {
-      val vd = ctx.wabase.qe.viewDef(ctx.viewName)
-      if (vd.maxContentSize == null) ctx else {
-        val req = ctx.req.withEntity(ctx.req.entity.withSizeLimit(vd.maxContentSize))
-        ctx.copy(req = req)
-      }
-    }
-  }
-
-  def withReqTimeout(ctx: WabaseRequestContext): WabaseRequestContext = {
-    if (ctx.viewName == null) ctx else {
-      val vd = ctx.wabase.qe.viewDef(ctx.viewName)
-      if(vd.timeout == null) ctx else {
-        ctx.req.header[`Timeout-Access`].map(_.timeoutAccess.updateTimeout(vd.timeout))
-          .getOrElse(ctx.logger.warn(s"request timeout is defined for view ${vd.name}, however no request-timeout http header is set!"))
-        ctx
-      }
-    }
   }
 
   val BodyActions: Set[String] =

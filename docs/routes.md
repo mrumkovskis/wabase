@@ -329,9 +329,22 @@ route handler. Its view definition must have `explicit db: true`.
 | --- | --- |
 | `extractState` | Context transformer. Builds `ApplicationState` from request cookies named `current_*`, resolving locale from the language cookie or from `Accept-Language`. |
 | `keyFromQueryToPath` | Context transformer. Moves key from the special query string form `?/key/parts` into the request path. |
+| `viewActionKey(viewAndAction)` | Context transformer. Sets view name, action and key from the view name (optionally with `:count` or `:new`) and the request path, as `doAction` does. |
+| `withViewReqMaxContentSize` | Context transformer. Applies the view's max content size (the size part of view extra `decoder`) to the request entity. Needs the view name in context, see `viewActionKey`. |
+| `withViewReqTimeout` | Context transformer. Applies the view's `timeout` to the request. Needs the view name in context, see `viewActionKey`. |
+| `withReqMaxContentSize(maxSize)` | Context transformer. Applies max content size to the request entity. `maxSize` is a HOCON size string, for example `'10MiB'`, or a number of bytes. |
+| `withReqTimeout(timeout)` | Context transformer. Updates the request timeout. `timeout` is a HOCON duration string, for example `'30s'`, or a number of milliseconds. |
 
-`doAction` applies both itself when they have not been applied earlier in the chain,
-so they are needed only in chains that do not go through `doAction`.
+`doAction` applies `extractState` and `keyFromQueryToPath` itself when they have not
+been applied earlier in the chain, so they are needed only in chains that do not go
+through `doAction`. `doAction` also always applies `withViewReqMaxContentSize` and
+`withViewReqTimeout`. Use them earlier in the chain, after `viewActionKey`, when a
+handler before `doAction` reads the request entity, so that the view's limits already apply
+to it.
+
+The request timeout can be updated only when the `Timeout-Access` header is present,
+that is, when `pekko.http.server.request-timeout` is not `infinite`. Otherwise a warning is
+logged and the timeout is not changed.
 
 ### Response
 

@@ -275,6 +275,55 @@ class WabaseServiceSpecs extends AnyFlatSpec with Matchers {
     result shouldBe "Content too large: actual size - 82, limit - 64"
   }
 
+  it should "control request size limit with request handlers" in {
+    val small = Map("id" -> 1, "name" -> "John")
+    val large = Map("id" -> 1, "name" -> "John John John John John John John John John John John John John")
+    Seq("/req-size-limit/string", "/req-size-limit/number", "/req-size-limit/view/entity_size_limit") foreach { uri =>
+      entityForRequest(Post(uri, encodeJs(small)), decodeJs) shouldBe small
+      val (status, result) = statusAndEntityForRequest(Post(uri, encodeJs(large)))
+      status shouldBe StatusCodes.ContentTooLarge
+      result shouldBe "Content too large: actual size - 82, limit - 64"
+    }
+    statusAndEntityForRequest(Post("/req-size-limit/invalid", encodeJs(small)))._1 shouldBe
+      StatusCodes.InternalServerError
+  }
+
+  it should "update request timeout with request handlers" in {
+    import org.apache.pekko.http.scaladsl.TimeoutAccess
+    import org.apache.pekko.http.scaladsl.model.headers.`Timeout-Access`
+    import org.apache.pekko.http.javadsl.{model => jm}
+    import org.apache.pekko.japi.{Function => JFunction}
+    import scala.concurrent.duration._
+    @annotation.nowarn("msg=japi") // TimeoutAccess interface requires deprecated japi.Function
+    class RecordingTimeoutAccess extends TimeoutAccess {
+      var timeout: Duration = Duration.Inf
+      def updateTimeout(t: Duration): Unit = timeout = t
+      def updateTimeout(t: java.time.Duration): Unit = timeout = Duration.fromNanos(t.toNanos)
+      def updateHandler(h: HttpRequest => HttpResponse): Unit = ()
+      def updateHandler(h: JFunction[jm.HttpRequest, jm.HttpResponse]): Unit = ()
+      def update(t: Duration, h: HttpRequest => HttpResponse): Unit = timeout = t
+      def update(t: Duration, h: JFunction[jm.HttpRequest, jm.HttpResponse]): Unit = timeout = t
+      def update(t: java.time.Duration, h: JFunction[jm.HttpRequest, jm.HttpResponse]): Unit =
+        timeout = Duration.fromNanos(t.toNanos)
+    }
+    def timeoutAfter(timeout: Any): Duration = {
+      val ta = new RecordingTimeoutAccess
+      val ctx = WabaseRequestContext(null, Get("/").addHeader(`Timeout-Access`(ta)))
+      handlers.RequestHandlers.withReqTimeout(timeout, ctx) shouldBe ctx
+      ta.timeout
+    }
+    timeoutAfter("30s") shouldBe 30.seconds
+    timeoutAfter("2 minutes") shouldBe 2.minutes
+    timeoutAfter(1500L) shouldBe 1500.millis
+    intercept[IllegalArgumentException](timeoutAfter("30 parsecs")).getMessage shouldBe
+      "Invalid request timeout: '30 parsecs'"
+    intercept[IllegalArgumentException](timeoutAfter(null)).getMessage shouldBe
+      "request timeout must not be null"
+    // no Timeout-Access header - warning is logged, context returned unchanged
+    val ctx = WabaseRequestContext(null, Get("/"), logger = com.typesafe.scalalogging.Logger("timeout-test"))
+    handlers.RequestHandlers.withReqTimeout("30s", ctx) shouldBe ctx
+  }
+
   it should "handle http head method" in {
     callRoute("/head") shouldBe "Mon, 29 Sep 2025 22:18:54 EET"
   }

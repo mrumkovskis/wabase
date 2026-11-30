@@ -1,15 +1,67 @@
 package org.wabase.handlers
 
 import org.apache.pekko.http.scaladsl.model.{StatusCodes, Uri}
-import org.apache.pekko.http.scaladsl.model.headers.Cookie
+import com.typesafe.config.{ConfigException, ConfigFactory, ConfigValueFactory}
+import org.apache.pekko.http.scaladsl.model.headers.{Cookie, `Timeout-Access`}
 import org.apache.pekko.http.scaladsl.model.HttpMethods._
-import org.wabase.AppMetadata.Action
+import org.wabase.AppMetadata.{Action, AugmentedAppViewDef}
 import org.wabase.{AppQuerease, AppServiceBase, ApplicationState, I18nService, WabaseRequestContext, WabaseService, config}
 import org.wabase.WabaseService.error
 
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import scala.concurrent.duration.FiniteDuration
 
 object RequestHandlers {
+
+  /** Applies view's max content size (view extra `decoder`) to request entity.
+    * Context is returned unchanged if view name is not set (see [[viewActionKey]]) or view has no max content size. */
+  def withViewReqMaxContentSize(ctx: WabaseRequestContext): WabaseRequestContext = {
+    if (ctx.viewName == null) ctx else {
+      val vd = ctx.wabase.qe.viewDef(ctx.viewName)
+      if (vd.maxContentSize == null) ctx else withMaxContentSize(vd.maxContentSize, ctx)
+    }
+  }
+
+  /** Applies view's request timeout (view extra `timeout`).
+    * Context is returned unchanged if view name is not set (see [[viewActionKey]]) or view has no timeout. */
+  def withViewReqTimeout(ctx: WabaseRequestContext): WabaseRequestContext = {
+    if (ctx.viewName == null) ctx else {
+      val vd = ctx.wabase.qe.viewDef(ctx.viewName)
+      if (vd.timeout == null) ctx
+      else withTimeout(vd.timeout, s"request timeout is defined for view ${vd.name}", ctx)
+    }
+  }
+
+  /** Applies max content size to request entity.
+    * @param maxSize HOCON size string, for example `'10MiB'`, or number of bytes */
+  def withReqMaxContentSize(maxSize: Any, ctx: WabaseRequestContext): WabaseRequestContext =
+    withMaxContentSize(parseHoconValue(maxSize, "max content size")(_.getBytes(_).longValue), ctx)
+
+  /** Updates request timeout.
+    * @param timeout HOCON duration string, for example `'30s'`, or number of milliseconds */
+  def withReqTimeout(timeout: Any, ctx: WabaseRequestContext): WabaseRequestContext = {
+    val t = FiniteDuration(
+      parseHoconValue(timeout, "request timeout")(_.getDuration(_, TimeUnit.MILLISECONDS)), TimeUnit.MILLISECONDS)
+    withTimeout(t, s"request timeout $timeout is specified", ctx)
+  }
+
+  private def withMaxContentSize(maxSize: Long, ctx: WabaseRequestContext): WabaseRequestContext =
+    ctx.copy(req = ctx.req.withEntity(ctx.req.entity.withSizeLimit(maxSize)))
+
+  private def withTimeout(timeout: FiniteDuration, warnPrefix: String, ctx: WabaseRequestContext): WabaseRequestContext = {
+    ctx.req.header[`Timeout-Access`].map(_.timeoutAccess.updateTimeout(timeout))
+      .getOrElse(ctx.logger.warn(s"$warnPrefix, however no request-timeout http header is set!"))
+    ctx
+  }
+
+  private def parseHoconValue[T](value: Any, what: String)(get: (com.typesafe.config.Config, String) => T): T = {
+    if (value == null) throw new IllegalArgumentException(s"$what must not be null")
+    try get(ConfigFactory.empty().withValue("v", ConfigValueFactory.fromAnyRef(value)), "v")
+    catch {
+      case e: ConfigException => throw new IllegalArgumentException(s"Invalid $what: '$value'", e)
+    }
+  }
 
   /** Moves key from special query string (?/key/parts) into the path when `app.key-in-query` is true.
     * Always records [[AppQuerease.OriginalRequestUriAttribute]] for relative redirect resolution. */

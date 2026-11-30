@@ -3,9 +3,9 @@ package org.wabase.handlers
 import org.apache.pekko.http.scaladsl.marshalling.Marshal
 import org.apache.pekko.http.scaladsl.model.{HttpEntity, HttpMethods, HttpResponse, StatusCode, StatusCodes}
 import org.wabase._
-import org.wabase.WabaseService.{addResultFilter, error, toMapForViewEntityDecoder, withReqMaxContentSize, withReqTimeout}
+import org.wabase.WabaseService.{addResultFilter, error, toMapForViewEntityDecoder}
 import org.wabase.handlers.ResponseHandlers.okResponse
-import org.wabase.handlers.RequestHandlers.viewActionKey
+import org.wabase.handlers.RequestHandlers.{viewActionKey, withViewReqMaxContentSize, withViewReqTimeout}
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -51,7 +51,7 @@ object ActionHandlers {
           error(StatusCodes.NotFound, s"View '${ctx.wabase.sanitizedViewName(ctx.viewName)}' not found!")
         else error(StatusCodes.NotFound, s"View not found!")
       else {
-        val updatedCtx = withReqTimeout(withReqMaxContentSize(ctx))
+        val updatedCtx = withViewReqTimeout(withViewReqMaxContentSize(ctx))
         import updatedCtx._
         implicit val ec: ExecutionContext = as.dispatcher
         toMapForViewEntityDecoder(updatedCtx).flatMap { values =>
