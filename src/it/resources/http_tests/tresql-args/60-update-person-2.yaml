@@ -1,0 +1,6 @@
+path:       /tresql-args/person/p2
+method:     PUT
+request:
+  name:     Jacqueline
+  surname:  Chan
+response:   1

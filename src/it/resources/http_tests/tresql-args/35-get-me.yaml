@@ -1,0 +1,7 @@
+path:       /tresql-args/me
+response:   [
+  {
+    "id": 1,
+    "name": "john"
+  }
+]

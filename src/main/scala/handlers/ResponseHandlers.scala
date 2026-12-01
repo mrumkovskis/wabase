@@ -1,6 +1,6 @@
 package org.wabase.handlers
 
-import org.apache.pekko.http.scaladsl.model.{ContentType, HttpEntity, HttpResponse, StatusCodes}
+import org.apache.pekko.http.scaladsl.model.{ContentType, ContentTypes, HttpEntity, HttpResponse, StatusCodes}
 import org.apache.pekko.http.scaladsl.server.directives.ContentTypeResolver
 import org.apache.pekko.http.scaladsl.server.directives.FileAndResourceDirectives.ResourceFile
 import org.apache.pekko.stream.scaladsl.StreamConverters
@@ -18,6 +18,15 @@ object ResponseHandlers {
   def statusResponse(statusCode: Int): HttpResponse = HttpResponse(statusCode)
 
   def statusAndTextResponse(statusCode: Int, text: String): HttpResponse = HttpResponse(statusCode, entity = text)
+
+  /** Responds with given status and content encoded as json, empty entity if content is null.
+    * Content is encoded like `as any` view action result (no content negotiation).
+    */
+  def statusAndContentResponse(statusCode: Int, content: Any): HttpResponse =
+    HttpResponse(statusCode, entity =
+      if (content == null) HttpEntity.Empty
+      else HttpEntity.Strict(ContentTypes.`application/json`, ResultEncoder.encodeAnyToJsonByteString(content))
+    )
 
   def responseWithContentType(statusCode: Int, contentType: String, content: String): HttpResponse = {
     val ent = ContentType.parse(contentType)

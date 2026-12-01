@@ -1,0 +1,7 @@
+path:       /tresql-args/person
+method:     POST
+request:
+  code:     p0
+  name:     Nobody
+  surname:  Doe
+error:      401 Unauthorized

@@ -310,6 +310,20 @@ class WabaseServiceSpecs extends AnyFlatSpec with Matchers {
     callRoute("/tresql-arg/dto-array-many") shouldBe "1:x,2:y"
   }
 
+  it should "respond with status and content from tresql handler args" in {
+    def statusAndContent(req: HttpRequest) = {
+      val resp = response(req)
+      (resp.status.intValue, entityForRequest(req, s => if (s.isEmpty) null else decodeJs(s)))
+    }
+    statusAndContent(Get("/content-response/const")) shouldBe ((201, List(Map("id" -> 1, "name" -> "x"))))
+    response(Get("/content-response/const")).entity.contentType shouldBe org.apache.pekko.http.scaladsl.model.ContentTypes.`application/json`
+    statusAndContent(Get("/content-response/lookup/2")) shouldBe ((200, List(Map("id" -> 2, "name" -> "y"))))
+    statusAndContent(Get("/content-response/lookup/3")) shouldBe ((404, Nil))
+    statusAndContent(Post("/content-response/body", encodeJs(Map("id" -> 7)))) shouldBe ((201, Map("id" -> 7)))
+    statusAndContent(Post("/content-response/body", encodeJs(Map("name" -> "x")))) shouldBe ((400, Map("name" -> "x")))
+    statusAndContent(Get("/content-response/null")) shouldBe ((204, null))
+  }
+
   it should "build request handler chain once per route" in {
     val inv = wa.qe.routeDefs.find(_.path.toString.contains("group-ref-nested")).get.requestHandler
     WabaseService.requestHandlerChain(inv) should be theSameInstanceAs WabaseService.requestHandlerChain(inv)

@@ -1,0 +1,37 @@
+# handlers with tresql args - bind variables :__body, :__path, :current_user, $<n> group refs, query params
+
+# insert from request body, email from session user
+on: POST /tresql-args/person
+do: authenticate contentResponse(201, +person {code, name, surname, email} [:__body.code, :__body.name, :__body.surname, :current_user.name || '@example.com'])
+swagger:
+  paths = : {}    # test only routes, skip swagger
+
+# list filtered by query parameter
+on: GET /tresql-args/person
+do: authenticate contentResponse(200, (person [surname = :surname] {code, name, surname, email}#(code)))
+swagger:
+  paths = : {}
+
+# get by path group ref, 404 when missing
+on: GET /tresql-args/person/(\w+)
+do: authenticate contentResponse(casewhen((person [code = $1] {count(*)}) = 0, 404, 200), (person [code = $1] {code, name, surname}))
+swagger:
+  paths = : {}
+
+# update by path group ref and request body, responds with affected row count
+on: PUT /tresql-args/person/(\w+)
+do: authenticate contentResponse(200, =person [code = $1] {name = :__body.name, surname = :__body.surname})
+swagger:
+  paths = : {}
+
+# delete by path segment (0-based), responds with affected row count
+on: DELETE /tresql-args/person/(\w+)
+do: authenticate contentResponse(200, -person [code = :__path.2])
+swagger:
+  paths = : {}
+
+# current user lookup
+on: GET /tresql-args/me
+do: authenticate contentResponse(200, (user [name = :current_user.name] {id, name}))
+swagger:
+  paths = : {}

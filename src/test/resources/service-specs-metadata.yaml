@@ -209,6 +209,19 @@ do:       org.wabase.WabaseTestHandlers.tresqlDtoArrayArg(({1 id, 'x' name} ++ {
 on:       /tresql-arg/iterator
 do:       org.wabase.WabaseTestHandlers.tresqlIteratorArg({1 id})
 
+# status and content from tresql args
+on:       /content-response/const
+do:       contentResponse(201, {1 id, 'x' name})
+
+on:       /content-response/lookup/(\d+)
+do:       contentResponse(casewhen((({1 id} ++ {2 id}) r [r.id = $1] {count(*)}) = 0, 404, 200), (({1 id, 'x' name} ++ {2 id, 'y' name}) r [r.id = $1] {r.id, r.name}))
+
+on:       POST /content-response/body
+do:       contentResponse(if_defined_or_else(:__body.id?, 201, 400), :__body)
+
+on:       /content-response/null
+do:       contentResponse(204, null)
+
 ################# views ###############
 
 name: view1

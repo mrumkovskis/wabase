@@ -1,0 +1,8 @@
+path:       /tresql-args/person
+method:     POST
+request:
+  code:     p1
+  name:     John
+  surname:  Doe
+response_status: 201 Created
+response:   1

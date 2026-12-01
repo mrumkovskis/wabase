@@ -1,0 +1,15 @@
+path:       /tresql-args/person?surname=Doe
+response: [
+  {
+    "code": "p1",
+    "name": "John",
+    "surname": "Doe",
+    "email": "john@example.com"
+  },
+  {
+    "code": "p2",
+    "name": "Jane",
+    "surname": "Doe",
+    "email": "john@example.com"
+  }
+]

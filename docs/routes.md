@@ -395,6 +395,7 @@ logged and the timeout is not changed.
 | `status(statusCode)` | Responds with given status and empty entity. |
 | `response(statusCode, text)` | Responds with given status and text entity. |
 | `responseWithContentType(statusCode, contentType, content)` | Responds with given status, content type and content. |
+| `contentResponse(statusCode, content)` | Responds with given status and content encoded as json, empty entity if content is `null`. Intended for tresql handler args, e.g. `contentResponse(201, +person {id, name} [:__body.id, :__body.name])`. |
 | `getFromResource(resourcesRootPath, resourcePathAndName)` | Serves a classpath resource, `404` when not found. Supports `If-None-Match` / `If-Modified-Since`. |
 
 ### Security headers
