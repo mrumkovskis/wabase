@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+XLSX export. `Accept: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
+streams a transitional workbook (`XlsxStreamer`): one ZIP entry per worksheet, inline
+strings, Excel date serials (`N1` / `N2`). `application/vnd.ms-excel` stays SpreadsheetML 2003.
+
 HTTP audit can buffer records in a messaging provider. `app.audit-queue.implementation = message`
 sends each record to `app.audit-queue.topic` through `app.audit-queue.provider` (default `main`)
 and a background reader in group `app.audit-queue.group` inserts a batch into the audit database

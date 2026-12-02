@@ -140,6 +140,24 @@ class CrudServiceSpecs extends AnyFlatSpec with Matchers with TestQuereaseInitia
       }
     }
   }
+  private def xlsxEntries(bytes: Array[Byte]): Map[String, String] = {
+    val zin = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(bytes))
+    val entries = scala.collection.mutable.Map.empty[String, String]
+    var entry = zin.getNextEntry
+    while (entry != null) {
+      val out = new java.io.ByteArrayOutputStream
+      val buf = new Array[Byte](4096)
+      var n = zin.read(buf)
+      while (n >= 0) {
+        if (n > 0) out.write(buf, 0, n)
+        n = zin.read(buf)
+      }
+      entries += entry.getName -> new String(out.toByteArray, "UTF-8")
+      entry = zin.getNextEntry
+    }
+    zin.close()
+    entries.toMap
+  }
   def deletePerson(name: String): Unit = {
     dbAccess.newTransaction() { implicit res => Query(s"-person[name = '$name']") }
   }
@@ -852,6 +870,17 @@ class CrudServiceSpecs extends AnyFlatSpec with Matchers with TestQuereaseInitia
       excelXml should include ("Zoe")
       excelXml should include ("Zorg")
       excelXml should endWith ("</Workbook>\n")
+    }
+    Get("/data/by_id_view_1?name=Z") ~> addHeader(
+        "Accept", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") ~> route ~> check {
+      status shouldEqual StatusCodes.OK
+      header[`Content-Type`].get.contentType.mediaType shouldBe
+        MediaTypes.`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
+      val bytes = Await.result(response.entity.toStrict(1.second), 1.second).data.toArray
+      val sheet = xlsxEntries(bytes)("xl/worksheets/sheet1.xml")
+      sheet should include ("""xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"""")
+      sheet should include ("Zoe")
+      sheet should include ("Zorg")
     }
     Get("/data/by_id_view_1?name=Z") ~> addHeader("Accept", "text/csv; bom=true") ~> route ~> check {
       status shouldEqual StatusCodes.OK

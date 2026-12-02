@@ -117,6 +117,34 @@ trait RowWriters { this: QuereaseProvider =>
     }.map(escapeValue).getOrElse("")
   }
 
+  // Use XlsxStreamer.zipStream so the ZIP UTF-8 flag stays off (Excel 2007).
+  abstract class XlsxRowWriter(zos: ZipOutputStream) extends AbstractRowWriter {
+
+    import org.wabase.spreadsheet.xlsx._
+
+    val headerStyle = XlsxStyle("header", bold = true)
+    val streamer = new XlsxStreamer(zos, List(headerStyle))
+
+    override def header() = {
+      streamer.startWorkbook
+      streamer.startWorksheet
+      streamer.startTable("dati")
+      streamer.startRow
+      labels foreach { h => streamer.cell(h, headerStyle.name) }
+      streamer.endRow
+    }
+    override def row(r: Row) = {
+      streamer.startRow
+      values(r) foreach { (v: Any) => streamer.cell(v) }
+      streamer.endRow
+    }
+    override def footer() = {
+      streamer.endTable
+      streamer.endWorksheet
+      streamer.endWorkbook
+    }
+  }
+
   abstract class XlsXmlRowWriter(writer: Writer) extends AbstractRowWriter {
 
     import org.wabase.spreadsheet.xlsxml._

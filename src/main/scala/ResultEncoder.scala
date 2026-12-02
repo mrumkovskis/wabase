@@ -667,6 +667,26 @@ class OdsResultRenderer(zos: ZipOutputStream, worksheetName: String = "data") ex
   }
 }
 
+class XlsxResultRenderer(zos: ZipOutputStream, worksheetName: String = "data") extends TableResultRenderer {
+  import org.wabase.spreadsheet.xlsx._
+  val headerStyle = XlsxStyle("header", bold = true)
+  val streamer = new XlsxStreamer(zos, List(headerStyle))
+  override def renderHeader() = {
+    streamer.startWorkbook
+    streamer.startWorksheet
+    streamer.startTable(worksheetName)
+  }
+  override def renderRowStart()             = streamer.startRow
+  override def renderHeaderCell(value: Any) = streamer.cell(value, headerStyle.name)
+  override def renderCell(value: Any)       = streamer.cell(value)
+  override def renderRowEnd()               = streamer.endRow
+  override def renderFooter() = {
+    streamer.endTable
+    streamer.endWorksheet
+    streamer.endWorkbook
+  }
+}
+
 class XlsXmlResultRenderer(writer: io.Writer, worksheetName: String = "data") extends TableResultRenderer {
   import org.wabase.spreadsheet.xlsxml._
   val headerStyle   = Style("header", null, Font.BOLD)
@@ -719,6 +739,7 @@ object ResultRenderers {
       (textCsvUtf8WithBom,                                createCsvEncoderFactory(withBom = true)),
       (`application/vnd.oasis.opendocument.spreadsheet`,  createOdsEncoderFactory),
       (`application/vnd.ms-excel`,                        createXlsXmlEncoderFactory),
+      (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, createXlsxEncoderFactory),
       (`application/x-www-form-urlencoded`,               createFormUrlEncodedFactory),
     )
   def createJsonEncoderFactory(isCollection: Boolean, resultFilter: ResultRenderer.ResultFilter,
@@ -743,6 +764,12 @@ object ResultRenderers {
   def createXlsXmlEncoderFactory(isCollection: Boolean, resultFilter: ResultRenderer.ResultFilter,
                                  viewDef: ViewDef): EncoderFactory =
     os => new FlatTableResultRenderer(new XlsXmlResultRenderer(new OutputStreamWriter(os, "UTF-8")),
+      resultFilter, viewDef)
+
+  def createXlsxEncoderFactory(isCollection: Boolean, resultFilter: ResultRenderer.ResultFilter,
+                               viewDef: ViewDef): EncoderFactory =
+    os => new FlatTableResultRenderer(
+      new XlsxResultRenderer(org.wabase.spreadsheet.xlsx.XlsxStreamer.zipStream(os)),
       resultFilter, viewDef)
   def createFormUrlEncodedFactory(isCollection: Boolean, resultFilter: ResultRenderer.ResultFilter,
                                   viewDef: ViewDef): EncoderFactory =
