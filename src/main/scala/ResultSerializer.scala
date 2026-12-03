@@ -13,7 +13,7 @@ import java.math.{BigDecimal => JBigDecimal, BigInteger => JBigInteger}
 import java.nio.{ByteBuffer, CharBuffer}
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets.UTF_8
-import java.time.{Instant, LocalDate, LocalDateTime, LocalTime, OffsetDateTime, ZonedDateTime}
+import java.time.{Instant, LocalDate, LocalDateTime, LocalTime, OffsetDateTime, OffsetTime, ZonedDateTime}
 import ResultEncoder._
 import com.typesafe.scalalogging.Logger
 
@@ -260,6 +260,9 @@ object BorerDatetimeEncoders {
     // - maybe see https://datatracker.ietf.org/doc/draft-ietf-cbor-time-tag/
     w writeString Format.convertToString(value)
   }
+  implicit val offsetTimeEncoder: Encoder[OffsetTime] = Encoder { (w, value) =>
+    w writeString Format.convertToString(value)
+  }
   implicit val zonedDateTimeEncoder: Encoder[ZonedDateTime] = Encoder { (w, value) =>
     // TODO optimize cbor for ZonedDateTime
     // - maybe see https://datatracker.ietf.org/doc/rfc9581/
@@ -307,6 +310,7 @@ class BorerValueEncoder(w: Writer) {
     case value: LocalDateTime => w ~ value
     case value: Instant       => w ~ value
     case value: OffsetDateTime=> w ~ value
+    case value: OffsetTime    => w ~ value
     case value: ZonedDateTime => w ~ value
   }
   def writeValue(value: Any): Boolean = {
@@ -472,6 +476,24 @@ object BorerDatetimeDecoders {
       case _ if tryReadTag(Tag.EpochDateTime) => toOffsetDateTime(Instant.ofEpochMilli((readDouble() * 1000).toLong))
       case DI.Double                          => toOffsetDateTime(Instant.ofEpochMilli((readDouble() * 1000).toLong))
       case _                                  => unexpectedDataItem(expected = "OffsetDateTime")
+    }
+  }
+  implicit val offsetTimeDecoder: Decoder[OffsetTime] = Decoder { reader =>
+    import reader._
+    def toOffsetTime(v: AnyRef) =
+      Format.convertToType(v, ClassOfJavaTimeOffsetTime) match {
+        case d: java.time.OffsetTime => d
+        case null => null
+        case x => sys.error(s"Unexpected class ${x.getClass.getName}, expected java.time.OffsetTime")
+      }
+    dataItem() match {
+      case DI.Chars | DI.String               => toOffsetTime(readString())
+      case _ if tryReadTag(Tag.DateTimeString)=> toOffsetTime(readString())
+      case _ if tryReadTag(BorerDatetimeEncoders.TimeTag)
+                                              => toOffsetTime(new sql.Time((readDouble() * 1000).toLong))
+      case _ if tryReadTag(Tag.EpochDateTime) => toOffsetTime(Instant.ofEpochMilli((readDouble() * 1000).toLong))
+      case DI.Double                          => toOffsetTime(Instant.ofEpochMilli((readDouble() * 1000).toLong))
+      case _                                  => unexpectedDataItem(expected = "OffsetTime")
     }
   }
   implicit val zonedDateTimeDecoder: Decoder[ZonedDateTime] = Decoder { reader =>

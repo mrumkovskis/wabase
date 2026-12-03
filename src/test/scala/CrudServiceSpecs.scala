@@ -63,6 +63,8 @@ object CrudServiceSpecsDtos {
     var l_date_time:   java.time.LocalDateTime  = null
     var o_date_time:   java.time.OffsetDateTime = null
     var z_date_time:   java.time.ZonedDateTime  = null
+    var timestamptz:   java.time.OffsetDateTime = null
+    var timetz:        java.time.OffsetTime     = null
     var sql_date:      java.sql.Date            = null
     var sql_time:      java.sql.Time            = null
     var sql_timestamp: java.sql.Timestamp       = null
@@ -78,6 +80,8 @@ object CrudServiceSpecsDtos {
     var date_arr: List[java.time.LocalDate] = Nil
     var time_arr: List[java.time.LocalTime] = Nil
     var date_time_arr: List[java.time.LocalDateTime] = Nil
+    var timestamptz_arr: List[java.time.OffsetDateTime] = Nil
+    var timetz_arr: List[java.time.OffsetTime] = Nil
     var int_arr: List[java.lang.Integer] = Nil
     var bigint_arr: List[scala.math.BigInt] = Nil
     var double_arr: List[java.lang.Double] = Nil
@@ -1089,6 +1093,8 @@ class CrudServiceSpecs extends AnyFlatSpec with Matchers with TestQuereaseInitia
         c2.l_date_time   shouldBe c1.l_date_time
         c2.o_date_time   shouldBe c1.o_date_time
         c2.z_date_time   shouldBe c1.z_date_time
+        c2.timestamptz   shouldBe c1.timestamptz
+        c2.timetz        shouldBe c1.timetz
         c2.sql_date      shouldBe c1.sql_date
         c2.sql_time      shouldBe c1.sql_time
         c2.sql_timestamp shouldBe c1.sql_timestamp
@@ -1126,6 +1132,18 @@ class CrudServiceSpecs extends AnyFlatSpec with Matchers with TestQuereaseInitia
         if (c1.date_time_arr == null)        c2.date_time_arr shouldBe null else {
             c2.date_time_arr.length shouldBe c1.date_time_arr.length
             c2.date_time_arr.zip(c1.date_time_arr).foreach {
+              case (e1, e2) => e1 shouldBe e2
+            }
+        }
+        if (c1.timestamptz_arr == null)      c2.timestamptz_arr shouldBe null else {
+            c2.timestamptz_arr.length shouldBe c1.timestamptz_arr.length
+            c2.timestamptz_arr.zip(c1.timestamptz_arr).foreach {
+              case (e1, e2) => e1 shouldBe e2
+            }
+        }
+        if (c1.timetz_arr == null)           c2.timetz_arr shouldBe null else {
+            c2.timetz_arr.length shouldBe c1.timetz_arr.length
+            c2.timetz_arr.zip(c1.timetz_arr).foreach {
               case (e1, e2) => e1 shouldBe e2
             }
         }
@@ -1202,6 +1220,8 @@ class CrudServiceSpecs extends AnyFlatSpec with Matchers with TestQuereaseInitia
     child.instant       = java.time.Instant.parse("2024-10-12T03:09:08.722844Z")
     child.o_date_time   = java.time.OffsetDateTime.parse("2024-10-12T06:09:45.382568+07:00")
     child.z_date_time   = java.time.ZonedDateTime.parse("2024-10-12T06:10:32.898849+03:00[Europe/Riga]")
+    child.timestamptz   = java.time.OffsetDateTime.parse("2024-10-12T06:11:08.382568+07:00")
+    child.timetz        = java.time.OffsetTime.parse("10:42:15.123456+02:00")
     checkDtoRoundtrip(obj)
     child.l_date        = null
     child.l_time        = null
@@ -1212,6 +1232,8 @@ class CrudServiceSpecs extends AnyFlatSpec with Matchers with TestQuereaseInitia
     child.instant       = null
     child.o_date_time   = null
     child.z_date_time   = null
+    child.timestamptz   = null
+    child.timetz        = null
 
     // negatives
     child.long = Long.MinValue
@@ -1263,6 +1285,14 @@ class CrudServiceSpecs extends AnyFlatSpec with Matchers with TestQuereaseInitia
     child.date_time_arr = List(
       LocalDateTime.parse("2021-12-26 23:57:14.0".replace(' ', 'T'), DateTimeFormatter.ISO_LOCAL_DATE_TIME),
       LocalDateTime.parse("2024-01-16 13:09:10.2".replace(' ', 'T'), DateTimeFormatter.ISO_LOCAL_DATE_TIME),
+    )
+    child.timestamptz_arr = List(
+      java.time.OffsetDateTime.parse("2024-10-12T06:09:45.382568+07:00"),
+      java.time.OffsetDateTime.parse("2024-03-15T23:59:59.123Z"),
+    )
+    child.timetz_arr = List(
+      java.time.OffsetTime.parse("10:42+02:00"),
+      java.time.OffsetTime.parse("23:59:59.123456789-05:30"),
     )
     child.int_arr      = List(Int.MinValue, 0, 42, Int.MaxValue)
     child.bigint_arr   = List(BigInt(0), BigInt(Long.MaxValue) + 1)

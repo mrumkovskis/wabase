@@ -284,6 +284,8 @@ fields:
     - l_date_time       l_dateTime
     - o_date_time       o_dateTime
     - z_date_time       z_dateTime
+    - timestamptz       timestamptz
+    - timetz            timetz
     - sql_date          date
     - sql_time          time
     - sql_timestamp     dateTime
@@ -299,6 +301,8 @@ fields:
     - date_arr        * date
     - time_arr        * time
     - date_time_arr   * dateTime
+    - timestamptz_arr * timestamptz
+    - timetz_arr      * timetz
     - int_arr         * int
     - bigint_arr      * integer
     - double_arr      * double
