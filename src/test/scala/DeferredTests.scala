@@ -32,6 +32,7 @@ class DeferredTests extends AnyFlatSpec with Matchers with TestQuereaseInitializ
   var streamerConfQe: QuereaseProvider with AppFileStreamerConfig = _
 
   var service: TestAppService = _
+  var server: WabaseServer = _
 
   var deferredResultFileRootPath: String = _
 
@@ -147,6 +148,61 @@ class DeferredTests extends AnyFlatSpec with Matchers with TestQuereaseInitializ
     Get("/") ~> RawHeader("X-Deferred", "false") ~> route ~> check {
       handled shouldBe false
     }
+  }
+
+  "WabaseDeferredControl.isDeferredPath" should "detect deferred paths" in {
+    import WabaseDeferredControl.isDeferredPath
+    isDeferredPath(Get("/slow-req").uri) shouldBe true
+    isDeferredPath(Get("/slow-req/").uri) shouldBe true
+    isDeferredPath(Get("/slow-req/123").uri) shouldBe true
+    isDeferredPath(Get("/slow-req?x=1").uri) shouldBe true
+  }
+
+  "WabaseDeferredControl.isDeferredPath" should "not detect non deferred paths" in {
+    import WabaseDeferredControl.isDeferredPath
+    isDeferredPath(Get("/").uri) shouldBe false
+    isDeferredPath(Get("/data/aaa/123").uri) shouldBe false
+    isDeferredPath(Get("/slow-req1").uri) shouldBe false
+    // only the first segment of the full request path is checked
+    isDeferredPath(Get("/data/slow-req").uri) shouldBe false
+  }
+
+  "WabaseDeferredControl.hasDeferredHeader" should "detect deferred header" in {
+    import WabaseDeferredControl.hasDeferredHeader
+    hasDeferredHeader(Get("/") ~> RawHeader("X-Deferred", "10s")) shouldBe true
+    hasDeferredHeader(Get("/") ~> RawHeader("X-Deferred", "true")) shouldBe true
+  }
+
+  "WabaseDeferredControl.hasDeferredHeader" should "not detect deferred header" in {
+    import WabaseDeferredControl.hasDeferredHeader
+    hasDeferredHeader(Get("/")) shouldBe false
+    hasDeferredHeader(Get("/") ~> RawHeader("X-Def", "100s")) shouldBe false
+    hasDeferredHeader(Get("/") ~> RawHeader("X-Deferred", "false")) shouldBe false
+  }
+
+  "WabaseDeferredControl.extractTimeout" should "extract timeout" in {
+    def timeout(req: org.apache.pekko.http.scaladsl.model.HttpRequest, viewName: String = null): Int =
+      WabaseDeferredControl.extractTimeout(WabaseRequestContext(null, req, viewName = viewName), req).timeoutSeconds
+
+    val defaultDeferredTimeout = DeferredControl.defaultTimeout.toSeconds.toInt
+    val jdbcTimeout = config.getDuration("jdbc.query-timeout").toSeconds.toInt
+
+    // timeout in header
+    timeout(Get("/data/aaa") ~> RawHeader("X-Deferred", "30s")) shouldBe 30
+    timeout(Get("/slow-req")  ~> RawHeader("X-Deferred", "30s")) shouldBe 30
+    timeout(Get("/data/aaa") ~> RawHeader("X-Deferred", "100s")) shouldBe 100 // max timeout is checked later
+
+    // X-Deferred: true - timeout by view name or path, else default deferred timeout
+    timeout(Get("/data/aaa") ~> RawHeader("X-Deferred", "true"), viewName = "slow-req") shouldBe 300
+    timeout(Get("/slow-req")  ~> RawHeader("X-Deferred", "true")) shouldBe 300
+    timeout(Get("/data/aaa") ~> RawHeader("X-Deferred", "true")) shouldBe defaultDeferredTimeout
+
+    // deferred by path, no header
+    timeout(Get("/slow-req")) shouldBe 300
+    timeout(Get("/slow-req/123")) shouldBe 300
+
+    // not deferred
+    timeout(Get("/data/aaa")) shouldBe jdbcTimeout
   }
 
   "The deferred directive" should "work" in {

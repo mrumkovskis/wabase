@@ -63,13 +63,15 @@ object WabaseDeferredControl extends WabaseDeferredControlFactory {
     new WabaseDeferredControl(wabase)
   }
 
-  def isDeferredPath(uri: Uri): Boolean = {
+  private def deferredPathSegment(uri: Uri): Option[String] = {
     val pm = Slash.? ~ Segment
     pm(uri.path) match {
-      case Matched(_, segment) => DeferredControl.deferredUris contains segment._1
-      case _ => false
+      case Matched(_, segment) => Some(segment._1).filter(DeferredControl.deferredUris.contains)
+      case _ => None
     }
   }
+
+  def isDeferredPath(uri: Uri): Boolean = deferredPathSegment(uri).isDefined
 
   def hasDeferredHeader(req: HttpRequest): Boolean = {
     WabaseService.optionalHttpHeaderValuePF(req) {
@@ -82,15 +84,20 @@ object WabaseDeferredControl extends WabaseDeferredControlFactory {
       DeferredControl.deferredTimeout(viewName, timeout,
         DeferredControl.deferredTimeouts, DeferredControl.defaultTimeout)
 
+    // view name or deferred path segment, to look up configured deferred timeout
+    def deferredName = Option(ctx.viewName).orElse(deferredPathSegment(req.uri))
+
     WabaseService.optionalHttpHeaderValuePF(req) {
       case `X-Deferred`(timeoutString) => `X-Deferred`(timeoutString).timeout
-    } map {
-      case Right(timeoutDuration) => deferredTimeout(None, Option(timeoutDuration.toSeconds.toInt))
-      case Left(true) if ctx.viewName != null => deferredTimeout(Option(ctx.viewName), None)
-      case _ => deferredTimeout(None, None)
-    } getOrElse(QueryTimeout(config.getDuration("jdbc.query-timeout").toSeconds.toInt))
+    } match {
+      case Some(Right(timeoutDuration)) => deferredTimeout(None, Option(timeoutDuration.toSeconds.toInt))
+      case Some(_) => deferredTimeout(deferredName, None)
+      // no header - deferred timeout if request is deferred by path, else default jdbc timeout
+      case None => deferredPathSegment(req.uri)
+        .map(segment => deferredTimeout(Some(segment), None))
+        .getOrElse(QueryTimeout(config.getDuration("jdbc.query-timeout").toSeconds.toInt))
+    }
   }
-
 }
 
 trait DeferredStorageFactory {
