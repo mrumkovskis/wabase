@@ -60,7 +60,7 @@ lazy val commonSettings = Seq(
       else Nil
     ) ++
     Seq(
-      "com.samskivert"              % "jmustache"             % "1.16",
+      "com.samskivert"              % "jmustache"             % "1.17",
       "org.apache.pekko"           %% "pekko-actor"           % pekkoV,
       "org.apache.pekko"           %% "pekko-actor-typed"     % pekkoV,
       "org.apache.pekko"           %% "pekko-http"            % pekkoHttpV,
