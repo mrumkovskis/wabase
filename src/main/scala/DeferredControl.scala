@@ -371,13 +371,30 @@ object DeferredControl extends Loggable with AppConfig {
         .map(storage.registerDeferredStatus)
         .map{ x => publisher.publishDeferredStatus(x); x}
         .mapAsyncUnordered(parallelism)(executeDeferred)
-        .mapAsyncUnordered(parallelism)(storage.registerDeferredResult)
+        .mapAsyncUnordered(parallelism)(registerDeferredResultOrError(storage))
         .to(Sink.foreach(publisher.publishDeferredStatus))
       deferredQueue.out1 ~> Flow[DeferredContext] //overflow port
-        .mapAsyncUnordered(parallelism)(storage.registerDeferredResult)
+        .mapAsyncUnordered(parallelism)(registerDeferredResultOrError(storage))
         .to(Sink.foreach(publisher.publishDeferredStatus))
       SinkShape(entry.in)
     }
+
+  /** Registers deferred result. If that fails, registers error result instead, so that request does not
+    * stay in execution status until max request age cleanup. */
+  def registerDeferredResultOrError(storage: DeferredStorage)(ctx: DeferredContext)(
+    implicit as: ActorSystem): Future[DeferredContext] = {
+    implicit val ec: ExecutionContext = as.dispatcher
+    def register(ctx: DeferredContext) =
+      try storage.registerDeferredResult(ctx) catch { case NonFatal(e) => Future.failed(e) }
+    register(ctx).recoverWith {
+      case NonFatal(e) =>
+        logger.error(s"Failed to store deferred result: ${ctx.requestCtx.req.uri}", e)
+        register(ctx.copy(
+          status = DEFERRED_ERR,
+          result = HttpResponse(status = StatusCodes.InternalServerError, entity = "Failed to store deferred result"),
+        ))
+    }
+  }
 
   def startDeferredGraph(
     name: String,

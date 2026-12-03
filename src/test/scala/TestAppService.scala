@@ -73,6 +73,8 @@ class TestAppLogMessageNoiseDetector extends EventEvaluatorBase[ILoggingEvent] {
   private val badStartsWithThrowableContaining = Seq(
     // DeferredTests deferred handler response entity stream fails on purpose
     "Failed to marshal deferred result" -> "Deferred test marshalling error",
+    // DeferredTests deferred storage fails to store result on purpose
+    "Failed to store deferred result" -> "Deferred result storage error",
   )
   // BorerNestedArraysTransformerSpecs fails the stream on purpose.
   private val transformerSpecThreadPrefix = "borer-nested-arrays-transformer-specs"

@@ -415,4 +415,49 @@ class DeferredTests extends AnyFlatSpec with Matchers with TestQuereaseInitializ
       resp.status shouldBe StatusCodes.InternalServerError
     }
   }
+
+  "The deferred graph" should "store error result if storing deferred result fails" in {
+    import DeferredControl._
+    import scala.concurrent.{Await, Promise}
+    import scala.concurrent.duration._
+    val module = "failing-result-storage-" + UUID.randomUUID().toString
+    // first registerDeferredResult call per request fails - asynchronously for "async", synchronously for "sync"
+    val failedOnce = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
+    val results = Map("async" -> Promise[DeferredContext](), "sync" -> Promise[DeferredContext]())
+    val storage = new DeferredStorage {
+      def registerDeferredRequest(ctx: DeferredContext) = ctx
+      def registerDeferredStatus(ctx: DeferredContext) = ctx
+      def registerDeferredResult(ctx: DeferredContext) =
+        if (failedOnce.add(ctx.hash)) {
+          val e = new DeferredTestException(s"Deferred result storage error: ${ctx.hash}")
+          if (ctx.hash == "sync") throw e else Future.failed(e)
+        } else {
+          results(ctx.hash).trySuccess(ctx)
+          Future.successful(ctx)
+        }
+      def getUserDeferredStatuses(userIdString: String) = Nil
+      def cleanupDeferredRequests = 0
+      def getDeferredRequest(hash: String, userIdString: String) = None
+      def getDeferredResult(hash: String, userIdString: String) = None
+      def getDeferredHttpRequest(hash: String, userIdString: String) = None
+    }
+    val publisher = new DeferredStatusPublisher {
+      override def publishDeferredStatus(ctx: DeferredContext) = ()
+      def publishUserDeferredStatuses(userIdString: String) = ()
+    }
+    startDeferredGraph(module, storage, publisher, 2)
+    results.keys foreach { hash =>
+      ServerNotifications.publishMessages(EventMessage(DeferredRequestArrived(module), DeferredContext(
+        "1", hash, WabaseRequestContext(null, Get("/failing-storage")),
+        _ => Future.successful(HttpResponse(entity = "OK")))))
+    }
+    results foreach { case (hash, promise) =>
+      withClue(s"$hash: ") {
+        val ctx = Await.result(promise.future, 10.seconds)
+        ctx.status shouldBe DEFERRED_ERR
+        ctx.result.status shouldBe StatusCodes.InternalServerError
+        ctx.result.entityString shouldBe "Failed to store deferred result"
+      }
+    }
+  }
 }
