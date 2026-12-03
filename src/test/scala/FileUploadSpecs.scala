@@ -35,6 +35,9 @@ class FileUploadSpecs extends AnyFlatSpec with Matchers with TestQuereaseInitial
 
   private val uploadTestsDb = "file-upload-tests"
   override protected def dbNamePrefix: String = uploadTestsDb
+  // row level locking like in PostgreSQL - default table locks report concurrent upload conflicts as deadlocks
+  override protected def customStatements: scala.collection.immutable.Seq[String] =
+    super.customStatements :+ "SET DATABASE TRANSACTION CONTROL MVCC"
   override def beforeAll(): Unit = {
     querease = new TestQuerease("/filestreamer-specs-table-metadata.yaml") {
       override lazy val defaultCpName = uploadTestsDb
@@ -248,6 +251,23 @@ class FileUploadSpecs extends AnyFlatSpec with Matchers with TestQuereaseInitial
     app.getFileInfo(fi_2.id, fi_2.sha_256)(usr).map(_.path) shouldBe Some(storedPath(fi_2))
     readFile(fi_2) shouldBe content
     storedFile(fi_2).lastModified should be > oldTime // stored again, not deduplicated
+  }
+
+  it should "store the same new file uploaded concurrently" in {
+    val content = "File upload specs - concurrent upload " + UUID.randomUUID()
+    val uploadCount = 10
+    val results = Await.result(
+      Future.sequence((1 to uploadCount).map(_ => saveFile(content).transform(scala.util.Success(_)))),
+      responseTimeout)
+    val failures = results.collect { case scala.util.Failure(e) => e }
+    withClue(s"Failed uploads: ${failures.map(_.toString).mkString("\n")}\n") {
+      failures shouldBe empty
+    }
+    val fis = results.map(_.get)
+    fis.map(_.id).distinct.size shouldBe uploadCount
+    fis.map(_.sha_256).distinct.size shouldBe 1
+    fis.map(storedPath).distinct.size shouldBe 1 // single file body info
+    fis foreach { fi => readFile(fi) shouldBe content }
   }
 
   it should "upload, deduplicate and download file with S3 storage" in {

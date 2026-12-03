@@ -264,4 +264,103 @@ class BusinessScenariosSpecs extends BusinessScenariosBaseSpecs("http_tests") {
     val res = Await.result(resF, 1.second)
     res.sorted shouldBe List("ws_value1", "ws_value2", "ws_value3")
   }
+
+  behavior of "deferred request notifications"
+
+  /** Notification listener: received message data and close function */
+  private case class NotificationListener(messages: () => List[String], close: () => Unit)
+
+  /** Deferred request of one user is notified only to this user, result is available only to this user */
+  private def deferredNotificationScenario(
+    clientName: String,
+    listen: (httpClient.CookieMap, ActorSystem) => NotificationListener,
+  ): Unit = {
+    import scala.collection.immutable.{Seq => iSeq}
+    import httpClient.mapMarshaller
+    implicit val as: ActorSystem = ActorSystem(clientName)
+    val timeout = 5.seconds
+    val passwordHash = "$s0$e0801$TGjFLCsGoe+cy8xxOh+VJQ==$W+KP7YQBJrSJxebhQPBHh9zrQc+JCLlavciy5gMHxG0=" // secret
+    val tables = List("deferred_file_body_info", "deferred_file_info", "deferred_request", "user", "user_role")
+
+    def login(name: String): httpClient.CookieMap = {
+      val cookies = new httpClient.CookieMap
+      Await.result(httpClient.httpPost[Map[String, Any], String](HttpMethods.POST, "login_using_json_or_urlencoded",
+        Map("name" -> name, "password" -> "secret"), iSeq(), cookieStorage = cookies, timeout = timeout), timeout)
+      cookies
+    }
+    def statuses(listener: NotificationListener, hash: String): List[String] =
+      listener.messages().map(m => CborOrJsonAnyValueDecoder.decode(ByteString(m))).collect {
+        case m: Map[String, Any] @unchecked if m.contains(hash) =>
+          m(hash).asInstanceOf[Map[String, Any]]("status").toString
+      }
+
+    executeStatements("create sequence seq start with 1")
+    createTables(tables)
+    try {
+      List("john", "jane") foreach { name =>
+        httpClient.httpPostAwait[Map[String, Any], String](HttpMethods.POST, "data/user",
+          Map("name" -> name, "password" -> passwordHash))
+      }
+      val john = login("john")
+      val jane = login("jane")
+      val johnListener = listen(john, as)
+      val janeListener = listen(jane, as)
+      try {
+        val hash = Await.result(httpClient.httpGet[Map[String, Any]]("slow-respond",
+          cookieStorage = john, timeout = timeout), timeout)("deferred").toString
+
+        val deadline = System.currentTimeMillis + 10000
+        while (!statuses(johnListener, hash).contains(DeferredControl.DEFERRED_OK) &&
+          System.currentTimeMillis < deadline) Thread.sleep(50)
+        statuses(johnListener, hash) should contain allOf (DeferredControl.DEFERRED_EXE, DeferredControl.DEFERRED_OK)
+        Thread.sleep(300) // let any misrouted notification arrive
+        statuses(janeListener, hash) shouldBe empty
+
+        Await.result(httpClient.httpGet[String](s"deferred-result/$hash",
+          cookieStorage = john, timeout = timeout), timeout) shouldBe "slow done"
+        Await.result(httpClient.httpGet[String](s"deferred-result/$hash", cookieStorage = jane,
+          timeout = timeout, throwHttpErrors = false), timeout) should not be "slow done"
+      } finally {
+        johnListener.close()
+        janeListener.close()
+      }
+    } finally {
+      executeStatements(tables.reverse.map(t => s"drop table $t") :+ "drop sequence seq": _*)
+      as.terminate()
+    }
+  }
+
+  it should "notify only request user about deferred request status through web socket" in {
+    import scala.jdk.CollectionConverters._
+    val wsUri = s"ws://localhost:${config.getString("port")}/ws"
+    deferredNotificationScenario("test-deferred-ws-client", { (cookies, system) =>
+      implicit val as: ActorSystem = system
+      implicit val ec: ExecutionContext = as.dispatcher
+      val messages = new java.util.concurrent.ConcurrentLinkedQueue[String]
+      val flow: Flow[Message, Message, scala.concurrent.Promise[Option[Message]]] = Flow.fromSinkAndSourceMat(
+        Flow[Message]
+          .mapAsync(1) {
+            case m: TextMessage => m.toStrict(5.seconds).map(_.text)
+            case _ => Future.successful("")
+          }
+          .to(Sink.foreach(messages.add)),
+        Source.maybe[Message])(Keep.right)
+      val (upgradeF, close) = Http().singleWebSocketRequest(
+        WebSocketRequest(wsUri, extraHeaders = cookies.getCookies(Uri(wsUri))), flow)
+      Await.result(upgradeF, 5.seconds).response.status shouldBe StatusCodes.SwitchingProtocols
+      NotificationListener(() => messages.asScala.toList, () => close.success(None))
+    })
+  }
+
+  it should "notify only request user about deferred request status through server sent events" in {
+    val sseUri = s"http://localhost:${config.getString("port")}/sse"
+    deferredNotificationScenario("test-deferred-sse-client", { (cookies, system) =>
+      implicit val as: ActorSystem = system
+      val response = Await.result(Http().singleRequest(HttpRequest(uri = sseUri,
+        headers = cookies.getCookies(Uri(sseUri)) :+ headers.Accept(org.apache.pekko.http.scaladsl.model.MediaTypes.`text/event-stream`))), 5.seconds)
+      response.status shouldBe StatusCodes.OK
+      val handler = new ServerSentEventsHandler(response)
+      NotificationListener(() => handler.events.map(_.data).toList, () => handler.close())
+    })
+  }
 }

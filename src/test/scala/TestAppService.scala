@@ -39,6 +39,10 @@ class TestAppLogMessageNoiseDetector extends EventEvaluatorBase[ILoggingEvent] {
     // WabaseServiceSpecs tresql handler args fail on purpose
     "[GET /tresql-arg/iterator]",
     "[GET /tresql-arg/dto-many]",
+    // DeferredTests deferred handler throws on purpose
+    "[GET /exception]",
+    // DeferredTests deferred module not configured on purpose
+    "[GET /module/no_module/1]",
     // WabaseServiceSpecs request handler with invalid max content size on purpose
     "[POST /req-size-limit/invalid]",
     // WabaseServiceSpecs request timeout handler without Timeout-Access header on purpose
@@ -65,6 +69,11 @@ class TestAppLogMessageNoiseDetector extends EventEvaluatorBase[ILoggingEvent] {
     // FileUploadSpecs corrupts stored file intentionally
     "Stored file " -> " is corrupt or not accessible, storing uploaded file anew",
   )
+  /** (message starts with, throwable message contains) pairs */
+  private val badStartsWithThrowableContaining = Seq(
+    // DeferredTests deferred handler response entity stream fails on purpose
+    "Failed to marshal deferred result" -> "Deferred test marshalling error",
+  )
   // BorerNestedArraysTransformerSpecs fails the stream on purpose.
   private val transformerSpecThreadPrefix = "borer-nested-arrays-transformer-specs"
   private val transformerSpecSnippets = List(
@@ -82,6 +91,10 @@ class TestAppLogMessageNoiseDetector extends EventEvaluatorBase[ILoggingEvent] {
     isIntentionalBoom(event) || msg != null && (
       badStartsWith.exists(msg.startsWith) ||
       badStartsWithContaining.exists { case (start, part) => msg.startsWith(start) && msg.contains(part) } ||
+      badStartsWithThrowableContaining.exists { case (start, part) =>
+        msg.startsWith(start) && event.getThrowableProxy != null &&
+          event.getThrowableProxy.getMessage != null && event.getThrowableProxy.getMessage.contains(part)
+      } ||
       (event.getThreadName != null &&
         event.getThreadName.startsWith(transformerSpecThreadPrefix) &&
         transformerSpecSnippets.exists(msg.contains))

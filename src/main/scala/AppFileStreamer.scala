@@ -21,6 +21,16 @@ object AppFileStreamer {
   /** User facing message template, registered in wabase_en and wabase_lv resource bundles */
   val CannotProcessFileMessage = "Cannot process file, please contact administrator: %1$s"
 
+  /** Unique constraint violation - SQLState 23505 (standard, i.e. PostgreSQL, HSQLDB)
+    * or Oracle ORA-00001 (SQLState 23000, error code 1). Searches exception cause chain. */
+  @annotation.tailrec
+  private[wabase] def isUniqueViolation(e: Throwable): Boolean = e match {
+    case null => false
+    case s: java.sql.SQLException if s.getSQLState == "23505" || s.getSQLState == "23000" && s.getErrorCode == 1 =>
+      true
+    case _ => isUniqueViolation(e.getCause)
+  }
+
   private class FieldOrdering(val nameToIndex: Map[String, Int]) extends Ordering[String] {
     override def compare(x: String, y: String) =
       nameToIndex.getOrElse(x, 999) - nameToIndex.getOrElse(y, 999)
@@ -298,7 +308,7 @@ class FileStreamer(
       def storeNew: Future[Option[FileInfo]] =
         storage.storeFile(tempFile, sha).map { tailPath =>
           // if we are here, file body is accepted and stored, db has to be updated
-          db_write { implicit res =>
+          def storeBodyInfoAndFileInfo = db_write { implicit res =>
             // update or insert - body info may be missing or deleted by file cleanup meanwhile
             Query(s"=$file_body_info_table[$shaColName = ?] {path = ?}", sha, tailPath) match {
               case r: UpdateResult if r.count.getOrElse(0) == 0 =>
@@ -306,6 +316,12 @@ class FileStreamer(
               case _ =>
             }
             insertFileInfo(fi)
+          }
+          try storeBodyInfoAndFileInfo catch {
+            // concurrent upload of the same content has inserted body info - retry in new transaction, update it
+            case e: Exception if isUniqueViolation(e) =>
+              logger.debug(s"File body info for $sha inserted concurrently, retrying", e)
+              storeBodyInfoAndFileInfo
           }
         }
 

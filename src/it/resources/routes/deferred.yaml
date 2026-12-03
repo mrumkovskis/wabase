@@ -37,3 +37,15 @@ swagger:
               type: string
               description: A unique identifier for the deferred operation (e.g., base64-encoded token).
               example: hGLDObRtjluGLjD4mrxZX2rIOaI=
+
+
+on: GET /ws
+do: authenticate subscribeToUserWebSocketMessages
+swagger:
+  paths = : {}    # web socket - not described in swagger
+
+
+on: GET /sse
+do: authenticate subscribeToUserServerSentEvents
+swagger:
+  paths = : {}    # server sent events - not described in swagger

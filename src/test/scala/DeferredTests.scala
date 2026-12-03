@@ -5,34 +5,49 @@ import com.typesafe.config.ConfigFactory
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
-import org.apache.pekko.http.scaladsl.model.{ContentTypes, HttpEntity, HttpResponse, StatusCode, StatusCodes}
+import org.apache.pekko.http.scaladsl.model.{ContentTypes, HttpEntity, HttpRequest, HttpResponse, StatusCode, StatusCodes}
 import org.apache.pekko.http.scaladsl.model.headers._
-import org.apache.pekko.http.scaladsl.model.ws.TextMessage
 import org.apache.pekko.http.scaladsl.server.Directives._
 import org.apache.pekko.http.scaladsl.server.ExceptionHandler
 import org.apache.pekko.http.scaladsl.server.Route
-import org.apache.pekko.http.scaladsl.testkit.{ScalatestRouteTest, WSProbe}
+import org.apache.pekko.http.scaladsl.testkit.ScalatestRouteTest
 import org.apache.pekko.stream.scaladsl.Source
 import org.apache.pekko.util.ByteString
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+import org.tresql.ThreadLocalResources
 import org.wabase.AppServiceBase.AppExceptionHandler._
 import org.wabase.ds.{PoolName, QueryTimeout}
 
-import scala.collection.mutable.ArrayBuffer
 import scala.concurrent.Future
 import scala.concurrent.duration.{FiniteDuration, SECONDS}
 import scala.language.implicitConversions
-import scala.util.Try
 
-class DeferredTests extends AnyFlatSpec with Matchers with TestQuereaseInitializer with ScalatestRouteTest {
+class DeferredTestException(message: String) extends Exception(message)
 
-  class DeferredTestException(message: String) extends Exception(message)
+object DeferredTestHandlers {
+  /** Responds with first path segment and query timeout, i.e. "slow-req:300", "action:none" if timeout not set */
+  def deferredEcho(ctx: WabaseRequestContext): String =
+    s"${ctx.req.uri.path.tail.head}:${Option(ctx.queryTimeout).map(_.timeoutSeconds.toString).getOrElse("none")}"
+  def deferredFault(ctx: WabaseRequestContext): String = throw new BusinessException("fault")
+  def deferredException(ctx: WabaseRequestContext): String = throw new DeferredTestException("EXCEPTION!")
+  def deferredEmptyResponse: HttpResponse = HttpResponse(StatusCodes.NoContent)
+  def deferredMarshallingError(len: String): HttpResponse =
+    HttpResponse(status = StatusCodes.OK,
+      entity = HttpEntity.Default(contentType = ContentTypes.`text/plain(UTF-8)`,
+        contentLength = 1,
+        data = Source.fromIterator[ByteString](() => (1 to len.toInt map (ByteString(_))).iterator) ++
+          Source.failed[ByteString](new Exception("Deferred test marshalling error"))))
+}
+
+class DeferredTests extends AnyFlatSpec with Matchers with TestQuereaseInitializer
+  with ScalatestRouteTest with WabaseRouteTest {
 
   var streamerConfQe: QuereaseProvider with AppFileStreamerConfig = _
 
   var service: TestAppService = _
   var server: WabaseServer = _
+  var serverRoute: HttpRequest => Future[HttpResponse] = _
 
   var deferredResultFileRootPath: String = _
 
@@ -41,6 +56,9 @@ class DeferredTests extends AnyFlatSpec with Matchers with TestQuereaseInitializ
 
   private val deferredTestsDb = "deferred-tests"
   override protected def dbNamePrefix: String = deferredTestsDb
+  // row level locking - default table locks cause deadlocks (serialization failure) between concurrent deferred workers
+  override protected def customStatements: scala.collection.immutable.Seq[String] =
+    super.customStatements :+ "SET DATABASE TRANSACTION CONTROL MVCC"
   override def beforeAll(): Unit = {
     querease = new TestQuerease("/deferred-metadata.yaml") {
       override lazy val defaultCpName = deferredTestsDb
@@ -78,6 +96,8 @@ class DeferredTests extends AnyFlatSpec with Matchers with TestQuereaseInitializ
       override def initApp: App = appl
       override def initFileStreamer = appl
       override lazy val defaultTimeout = FiniteDuration(60, SECONDS)
+      // own module name - EventBus is global, server WabaseDeferredControl subscribes to configured modules (audit)
+      override lazy val deferredModules = Map("service-audit" -> 2)
 
       override def listOrGetAction(viewName: String)(
         implicit user: WabaseUser, state: ApplicationState, timeout: QueryTimeout): Route =
@@ -93,6 +113,18 @@ class DeferredTests extends AnyFlatSpec with Matchers with TestQuereaseInitializ
         deferredTestExceptionHandler(this.logger)
           .withFallback(businessExceptionHandler(this.logger))
     }
+
+    // Wabase server with route handlers. Deferred storage is created by default DbDeferredStorageFactory,
+    // which uses app file streamers and app default pool.
+    val wabaseApp = new WabaseServer.App(system) { // own actor system, TestWabaseServer.as is shared by other suites
+      override val DefaultCp: PoolName = PoolName(deferredTestsDb)
+      override implicit def tresqlResources: ThreadLocalResources = DeferredTests.this.tresqlThreadLocalResources
+      override protected def initQuerease: AppQuerease = querease
+      override implicit lazy val fileStreamers: WabaseFileStreamers = WabaseFileStreamers(Map(
+        "deferred-requests" -> new FileStreamer(appl.fileStreamerConfig, this, "wabase.deferred-control")))
+    }
+    server = TestWabaseServer(wabaseApp, enableDeferredRequests = true)
+    serverRoute = TestWabaseServer.response(server)(_)
   }
 
   override def afterAll(): Unit = {
@@ -205,72 +237,32 @@ class DeferredTests extends AnyFlatSpec with Matchers with TestQuereaseInitializ
     timeout(Get("/data/aaa")) shouldBe jdbcTimeout
   }
 
-  "The deferred directive" should "work" in {
-    implicit val user: WabaseUser = WabaseUser(Map("id" -> 1))
-    val route = service.wsNotificationsAction(user.id.toString) ~
-      service.deferred(user) { path("deferred-req" / LongNumber) { id =>
-        complete {
-          Thread.sleep(100)
-          //if (id % 2 == 0) sys.error("Fail on every even call")
-          s"Req nr. $id"
-        }
-      }}
-    val reqCount = 10
-    val wsClient = WSProbe()
-    @volatile var processedCount = 0
+  "WabaseDeferredControl.deferredRequestTimeout" should "extract deferred timeout" in {
+    def timeout(req: org.apache.pekko.http.scaladsl.model.HttpRequest, viewName: String = null): Int =
+      WabaseDeferredControl.deferredRequestTimeout(WabaseRequestContext(null, req, viewName = viewName), req).timeoutSeconds
 
-    WS("/ws", wsClient.flow) ~> route ~> check {
-      Future {
-        var receiveNotifications = true
-        while(receiveNotifications) {
-          val message = wsClient.expectMessage()
-          message match {
-            case TextMessage.Strict("DONE") =>
-              receiveNotifications = false
-            case TextMessage.Strict(msg) =>
-              try {
-                CborOrJsonAnyValueDecoder.decode(ByteString(msg)) match {
-                  case obj: Map[String, Any]@unchecked if "OK" == obj.values.headOption
-                      .flatMap {
-                        case m: Map[String, Any]@unchecked => m.get("status")
-                        case _ => None
-                      }.orNull =>
-                    processedCount += 1
-                  case _ =>
-                }
-              } catch {
-                case ex: Exception =>
-                  ex.printStackTrace()
-              }
-            case _ =>
-          }
-        }
-      }
-    }
+    val defaultDeferredTimeout = DeferredControl.defaultTimeout.toSeconds.toInt
 
-    // generate requests
-    1 to reqCount foreach { i =>
-      Get(s"/deferred-req/$i") ~> route ~> check {
-        handled shouldBe true
-      }
-    }
-
-    // wait, complete, check results
-    Thread.sleep(5000)
-    service.publishUserEvent("1", "DONE")
-    wsClient.sendCompletion()
-
-    processedCount shouldEqual reqCount
+    timeout(Get("/data/aaa") ~> RawHeader("X-Deferred", "30s")) shouldBe 30
+    timeout(Get("/data/aaa") ~> RawHeader("X-Deferred", "true")) shouldBe defaultDeferredTimeout
+    timeout(Get("/slow-req")  ~> RawHeader("X-Deferred", "false")) shouldBe 300
+    timeout(Get("/slow-req")) shouldBe 300
+    timeout(Get("/data/aaa"), viewName = "slow-req") shouldBe 300
+    // not deferred by header or path - default deferred timeout, not jdbc timeout
+    timeout(Get("/data/aaa")) shouldBe defaultDeferredTimeout
+    (the[BusinessException] thrownBy timeout(Get("/data/aaa") ~> RawHeader("X-Deferred", "500s"))).getMessage shouldBe
+      s"Max request timeout exceeded: 500 > $defaultDeferredTimeout"
   }
 
   def parseDeferredRequestId(resp: String): String = {
     CborOrJsonAnyValueDecoder.decode(ByteString(resp)).asInstanceOf[Map[String, String]].apply("deferred")
   }
 
-  "The enableDeferred directive" should "work" in {
-    implicit val user: WabaseUser = WabaseUser(Map("id" -> 2))
+
+  "The deferred directives" should "defer requests and store results (smoke)" in {
+    implicit val user: WabaseUser = WabaseUser(Map("id" -> 4))
     val route = handleExceptions(service.appExceptionHandler) {
-      service.wsNotificationsAction(user.id.toString) ~ pathPrefix("data") {
+      pathPrefix("data") {
         service.enableDeferred(user) {
           pathPrefix("action") {
             complete("OK")
@@ -278,163 +270,149 @@ class DeferredTests extends AnyFlatSpec with Matchers with TestQuereaseInitializ
             throw new BusinessException("fault")
           } ~ service.crudAction
         }
+      } ~ pathPrefix("module") {
+        service.deferred(user, "service-audit") {
+          complete("module OK")
+        }
       }
     }
 
-    @volatile var exeCount = 0
-    @volatile var errCount = 0
-    @volatile var okCount = 0
-    val wsClient = WSProbe()
+    /** Polls deferred result until it is available */
+    def awaitResult(hash: String): (StatusCode, String) = {
+      val deadline = System.currentTimeMillis + 10000
+      def poll: (StatusCode, String) = {
+        val res = Get("/") ~> service.deferredResultAction(hash, user) ~> check((status, responseAs[String]))
+        if (res._1 != StatusCodes.NotFound || System.currentTimeMillis > deadline) res
+        else { Thread.sleep(50); poll }
+      }
+      poll
+    }
 
-    WS("/ws", wsClient.flow) ~> route
-
-    var results = Map[String, String]()
-    var executedRequests = List[String]()
-
+    // not deferred
     Get("/data/action") ~> route ~> check {
-      handled shouldBe true
+      responseAs[String] shouldBe "OK"
     }
-    Get("/data/fault") ~> route ~> check {
-      handled shouldBe true
-      status shouldBe StatusCodes.BadRequest
-      responseAs[String] shouldEqual "fault"
+    val expected = List(
+      // deferred by header
+      (Get("/data/action") ~> RawHeader("X-Deferred", "10s"), StatusCodes.OK, "OK"),
+      // deferred errors are processed by exception handler
+      (Get("/data/fault") ~> RawHeader("X-Deferred", "10s"), StatusCodes.BadRequest, "fault"),
+      // deferred by path, with timeout configured for path
+      (Get("/data/slow-req"), StatusCodes.OK, "slow-req:300"),
+      // deferred in module
+      (Get("/module/1"), StatusCodes.OK, "module OK"),
+    ).map { case (req, status, entity) =>
+      (req ~> route ~> check(parseDeferredRequestId(responseAs[String])), status, entity)
     }
-    Get("/data/action") ~> RawHeader("X-Deferred", "10s") ~> route ~> check {
-      results += (parseDeferredRequestId(responseAs[String]) -> "OK")
-      handled shouldBe true
-    }
-    Get("/data/fault") ~> RawHeader("X-Deferred", "10s") ~> route ~> check {
-      results += (parseDeferredRequestId(responseAs[String]) -> "fault")
-      handled shouldBe true
-    }
-    // no need of X-Deferred header as slow-req is in deferredTimeouts
-    Get("/data/slow-req") ~> route ~> check {
-      results += (parseDeferredRequestId(responseAs[String]) -> "slow-req:300")
-      handled shouldBe true
-    }
-    Get("/data/slow-req1") ~> RawHeader("X-Deferred", "30s") ~> route ~> check {
-      results += (parseDeferredRequestId(responseAs[String]) -> "slow-req1:30")
-      handled shouldBe true
-    }
-    Get("/data/slow-req1") ~> RawHeader("X-Deferred", "100s") ~> route ~> check {
-      results += (parseDeferredRequestId(responseAs[String]) -> "Max request timeout exceeded: 100 > 60")
-      handled shouldBe true
-    }
-    Get("/data/slow-req1") ~> RawHeader("X-Deferred", "true") ~> route ~> check {
-      results += (parseDeferredRequestId(responseAs[String]) -> "slow-req1:60")
-      handled shouldBe true
-    }
-
-    def checkDeferredResult(hash: String) =
-      Get("/") ~> service.deferredResultAction(hash, user) ~> check {
-        responseAs[String] shouldEqual results(hash)
-      }
-
-    Try {
-      while(true) {
-        val TextMessage.Strict(msg) = wsClient.expectMessage(): @unchecked
-        CborOrJsonAnyValueDecoder.decode(ByteString(msg)).asInstanceOf[Map[String, Any]].toList match {
-          case List(("version", version)) => version shouldBe service.appVersion
-          case List((hash, statusObj: Map[String@unchecked, _])) =>
-            val status = statusObj("status")
-            status match {
-              case "EXE" =>
-                executedRequests ::= hash
-                exeCount += 1
-              case "OK" =>
-                checkDeferredResult(hash)
-                okCount += 1
-              case "ERR" =>
-                checkDeferredResult(hash)
-                errCount += 1
-              case "QUEUE" => //do nothing
-            }
-          case x => throw new IllegalStateException("unexpected: " + x)
-        }
-      }
-    }
-    .failed.foreach {
-      case _: AssertionError => //ws message read timeout occured, all messages consumed
-    }
-
-    if (exeCount != 6) {
-      logger.debug(s"Executed requests: $executedRequests\nResults: $results")
-    }
-    exeCount shouldEqual 6
-    okCount shouldEqual 4
-    errCount shouldEqual 2
-    wsClient.sendCompletion()
-  }
-
-  "The deferred directive" should "properly handle exceptions" in {
-    implicit val user: WabaseUser = WabaseUser(Map("id" -> 3))
-
-    def err_route(err: Throwable) = service.deferred(user) {
-      complete(throw err)
-    }
-
-    def err_marshalling(err: Throwable, len: Int) = service.deferred(user) {
-      complete(HttpResponse(status = StatusCodes.OK,
-        entity = HttpEntity.Default(contentType = ContentTypes.`text/plain(UTF-8)`,
-          contentLength = 1,
-          data = Source.fromIterator[ByteString](() => (1 to len map (ByteString(_))).iterator) ++
-            Source.failed[ByteString](err))))
-    }
-
-    val requests = ArrayBuffer[String]()
-
-    Get("/exception") ~> RawHeader("X-Deferred", "true") ~> err_route(new DeferredTestException("EXCEPTION!")) ~> check {
-      requests += parseDeferredRequestId(responseAs[String])
-      handled shouldBe true
-    }
-
-    0 until 100 foreach { len =>
-      Get("/marshalling_error") ~> err_marshalling(new Exception("Marshalling ere"), len) ~> check {
-        requests += parseDeferredRequestId(responseAs[String])
-        handled shouldBe true
-      }
-    }
-
-    Thread.sleep(1000)
-
-    requests.foreach { req_hash =>
-      Get("/results") ~> service.deferredRequest(req_hash, user) ~> check {
-        CborOrJsonAnyValueDecoder.decode(ByteString(responseAs[String])).asInstanceOf[Map[String, Any]].apply("status") shouldBe "ERR"
-      }
+    expected foreach { case (hash, status, entity) =>
+      awaitResult(hash) shouldBe ((status, entity))
     }
   }
 
-  "The deferred directive" should "support deferred modules" in {
-    implicit val user: WabaseUser = WabaseUser(Map("id" -> 3))
+  /******** Wabase server deferred handlers ********/
 
-    def defered_route(module: String, idx: Int) = service.deferred(user, module) {
-      complete(s"$module call ($idx)")
+  import TestWabaseServer.responseTimeout
+
+  /** Polls deferred result route until result is available */
+  def awaitDeferredResult(hash: String, maxWaitMillis: Long = 10000): HttpResponse = {
+    val deadline = System.currentTimeMillis + maxWaitMillis
+    def poll: HttpResponse = {
+      val resp = Get(s"/deferred-result/$hash") ~> serverRoute
+      if (resp.status != StatusCodes.NotFound || System.currentTimeMillis > deadline) resp
+      else { resp.discardEntityBytes(); Thread.sleep(50); poll }
+    }
+    poll
+  }
+
+  def deferredHash(resp: HttpResponse): String = {
+    resp.status shouldBe StatusCodes.Accepted
+    parseDeferredRequestId(resp.entityString)
+  }
+
+  "The doDeferred handler" should "work" in {
+    val hashes = (1 to 10).map { i =>
+      i -> (Get(s"/deferred-req/$i") ~> serverRoute ~> checkResponse(deferredHash))
+    }
+    hashes.map(_._2).distinct.size shouldBe 10
+    hashes foreach { case (_, hash) =>
+      val resp = awaitDeferredResult(hash)
+      resp.status shouldBe StatusCodes.OK
+      resp.entityString shouldBe s"deferred-req:${DeferredControl.defaultTimeout.toSeconds}"
+    }
+  }
+
+  "The maybeDeferred handler" should "work" in {
+    val defaultDeferredTimeout = DeferredControl.defaultTimeout.toSeconds
+
+    // not deferred
+    Get("/action") ~> serverRoute ~> checkResponse { resp =>
+      resp.status shouldBe StatusCodes.OK
+      resp.entityString shouldBe "action:none" // query timeout is set only for deferred requests
+    }
+    Get("/fault") ~> serverRoute ~> checkResponse { resp =>
+      resp.status shouldBe StatusCodes.BadRequest
+      resp.entityString shouldBe "fault"
+    }
+    // max timeout is checked before request is deferred
+    Get("/slow-req1") ~> RawHeader("X-Deferred", "500s") ~> serverRoute ~> checkResponse { resp =>
+      resp.status shouldBe StatusCodes.BadRequest
+      resp.entityString shouldBe s"Max request timeout exceeded: 500 > $defaultDeferredTimeout"
     }
 
-    val requests = ArrayBuffer[String]()
+    // deferred
+    val expected = List(
+      (Get("/action")    ~> RawHeader("X-Deferred", "10s"),  StatusCodes.OK, "action:10"),
+      // deferred handler errors are processed by route error handler, like for not deferred request
+      (Get("/fault")     ~> RawHeader("X-Deferred", "10s"),  StatusCodes.BadRequest, "fault"),
+      // no need of X-Deferred header as slow-req is in deferred-requests.requests
+      (Get("/slow-req"),                                     StatusCodes.OK, "slow-req:300"),
+      (Get("/slow-req1") ~> RawHeader("X-Deferred", "30s"),  StatusCodes.OK, "slow-req1:30"),
+      (Get("/slow-req1") ~> RawHeader("X-Deferred", "true"), StatusCodes.OK, s"slow-req1:$defaultDeferredTimeout"),
+    ).map { case (req, status, entity) =>
+      (req ~> serverRoute ~> checkResponse(deferredHash), status, entity)
+    }
+    expected foreach { case (hash, status, entity) =>
+      val resp = awaitDeferredResult(hash)
+      (resp.status, resp.entityString) shouldBe ((status, entity))
+    }
+  }
 
-    val modules = List(("audit", 100), ("no_module", 1))
-
-    modules foreach { case (module, count) =>
-      1 to count foreach { i =>
-        Get(s"/deferred/$module/$i") ~> defered_route(module, i) ~> check {
-          requests += parseDeferredRequestId(responseAs[String])
-          handled shouldBe true
-        }
+  "The doDeferred handler" should "properly handle exceptions" in {
+    val hashes =
+      (Get("/exception") ~> serverRoute ~> checkResponse(deferredHash)) +:
+      (0 until 100).map { len =>
+        Get(s"/marshalling-error/$len") ~> serverRoute ~> checkResponse(deferredHash)
       }
+    hashes foreach { hash =>
+      val resp = awaitDeferredResult(hash)
+      resp.discardEntityBytes()
+      resp.status shouldBe StatusCodes.InternalServerError
+    }
+  }
+
+  "The doDeferred handler" should "support response without entity" in {
+    val hash = Get("/empty-response") ~> serverRoute ~> checkResponse(deferredHash)
+    val resp = awaitDeferredResult(hash)
+    resp.status shouldBe StatusCodes.NoContent
+    resp.entityString shouldBe ""
+  }
+
+  "The doDeferredModule handler" should "process request in deferred module" in {
+    // audit module is configured in app.deferred-requests.modules
+    val auditHashes = (1 to 100).map { i =>
+      Get(s"/module/audit/$i") ~> serverRoute ~> checkResponse(deferredHash)
     }
 
-    Thread.sleep(1000)
-
-    val results = ArrayBuffer[StatusCode]()
-
-    requests.foreach { req_hash =>
-      Get("/results") ~> service.deferredRequest(req_hash, user) ~> check {
-        results += status
-      }
+    auditHashes foreach { hash =>
+      val resp = awaitDeferredResult(hash)
+      resp.status shouldBe StatusCodes.OK
+      resp.entityString shouldBe s"module:${DeferredControl.defaultTimeout.toSeconds}"
     }
+  }
 
-    results.groupBy(identity).map { case (s, r) => s -> r.size} shouldBe
-      Map(StatusCodes.OK -> 100, StatusCodes.NotFound -> 1)
+  "The doDeferredModule handler" should "fail for not configured module" in {
+    Get("/module/no_module/1") ~> serverRoute ~> checkResponse { resp =>
+      resp.status shouldBe StatusCodes.InternalServerError
+    }
   }
 }

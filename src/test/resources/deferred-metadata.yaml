@@ -32,3 +32,34 @@ pk: request_hash
 idx:
   - priority, request_time
   - username
+
+
+on: GET /deferred-req/{id}
+do: testAuth doDeferred deferredEcho
+
+on: GET /action
+do: testAuth maybeDeferred deferredEcho
+
+on: GET /fault
+do: testAuth maybeDeferred deferredFault
+
+on: GET /slow-req
+do: testAuth maybeDeferred deferredEcho
+
+on: GET /slow-req1
+do: testAuth maybeDeferred deferredEcho
+
+on: GET /exception
+do: testAuth doDeferred deferredException
+
+on: GET /marshalling-error/{len}
+do: testAuth doDeferred deferredMarshallingError($len)
+
+on: GET /empty-response
+do: testAuth doDeferred deferredEmptyResponse
+
+on: GET /module/{module}/{idx}
+do: testAuth doDeferredModule($module) deferredEcho
+
+on: GET /deferred-result/{id}
+do: testAuth deferredResult($id)

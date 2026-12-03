@@ -331,9 +331,16 @@ Session cookies are set only on a successful response status.
 | --- | --- |
 | `doDeferred` | Takes inner handler. Always defers — responds `202` with `{"deferred": "<hash>"}` and runs the inner handler in the deferred module. |
 | `maybeDeferred` | Takes inner handler. Defers only when request path or request headers ask for it, otherwise runs the inner handler directly. |
+| `doDeferredModule(module)` | `doDeferred` in deferred module `module`, configured in `app.deferred-requests.modules` with its own workers. Fails if module is not configured. |
+| `maybeDeferredModule(module)` | `maybeDeferred` in deferred module `module`. |
 | `deferredResult(deferred_id)` | Returns result of a previously deferred request. |
 
-Both require the deferred module to be initialized.
+All require deferred requests to be enabled (`app.deferred-requests.enabled`).
+
+Deferred request statuses are published to the user who made the request; subscribe to them with
+`subscribeToUserServerSentEvents` or `subscribeToUserWebSocketMessages`. Deferred requests are
+registered under the authenticated user name, so authenticate before deferring - deferred requests
+of anonymous users share one user.
 
 ### File
 
@@ -359,6 +366,8 @@ route handler. Its view definition must have `explicit db: true`.
 | --- | --- |
 | `subscribeToServerSentEvents(topic)` | Subscribes to topic and responds with a server sent events stream. |
 | `subscribeToWebSocketMessages(topic)` | Subscribes to topic and upgrades the request to a web socket. |
+| `subscribeToUserServerSentEvents` | Subscribes the authenticated user to own notifications (deferred request statuses) and responds with a server sent events stream. Current deferred request statuses of the user are sent on connect. Responds `401` if the user is not authenticated. |
+| `subscribeToUserWebSocketMessages` | Like `subscribeToUserServerSentEvents`, but upgrades the request to a web socket. |
 
 ### Request
 

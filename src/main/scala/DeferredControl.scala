@@ -278,21 +278,21 @@ object DeferredControl extends Loggable with AppConfig {
     implicit val ec: ExecutionContext = as.dispatcher
     val processor = ctx.processor
     if (processor == null) sys.error(s"Cannot get processor for request: $ctx")
-    Future { //launch processor in future since it is unknown what type of future it returns and whether it blocks
-      processor(ctx.requestCtx).map(response => ctx.copy(
-        result = response,
-        status = if (response.status.intValue < 400) DEFERRED_OK else DEFERRED_ERR,
-        responseTime = new Timestamp(currentTime)
-      )) recover {
-        case NonFatal(e) =>
-          logger.error(s"Deferred processor error: ${ctx.requestCtx.req.uri}", e)
-          ctx.copy(
-            result = HttpResponse(status = StatusCodes.InternalServerError, entity = "Error processing deferred request"),
-            status = DEFERRED_ERR,
-            responseTime = new Timestamp(currentTime)
-          )
-      }
-    } flatMap identity //unwrap outer future
+    //launch processor in future since it is unknown what type of future it returns and whether it blocks,
+    //unwrap outer future before recover so that also exception thrown by processor is recovered
+    Future(processor(ctx.requestCtx)).flatMap(identity).map(response => ctx.copy(
+      result = response,
+      status = if (response.status.intValue < 400) DEFERRED_OK else DEFERRED_ERR,
+      responseTime = new Timestamp(currentTime)
+    )) recover {
+      case NonFatal(e) =>
+        logger.error(s"Deferred processor error: ${ctx.requestCtx.req.uri}", e)
+        ctx.copy(
+          result = HttpResponse(status = StatusCodes.InternalServerError, entity = "Error processing deferred request"),
+          status = DEFERRED_ERR,
+          responseTime = new Timestamp(currentTime)
+        )
+    }
   }
 
   class DeferredQueue(storage: DeferredStorage, publisher: DeferredStatusPublisher) extends GraphStage[FanOutShape2[
@@ -664,18 +664,17 @@ object DeferredControl extends Loggable with AppConfig {
         case (status: StatusCode, headers: scala.collection.immutable.Seq[(String, String)]@unchecked, protocol: HttpProtocol) =>
           fs.getFileInfo(fid, sha)
             .map { fi =>
+              // This will always be MediaType.Binary, if 2nd param is true
+              // application/octet-stream as a fallback
+              val contentType: ContentType = MediaType.custom(Option(fi.content_type).filter(_ != "null").filter(_ != "")
+                .getOrElse("application/octet-stream"), true)
+                .asInstanceOf[MediaType.Binary]
               HttpResponse(status = status
                 , headers = headers map (h => RawHeader(h._1, h._2))
                 , entity =
-                    HttpEntity.Default(
-                      // This will always be MediaType.Binary, if 2nd param is true
-                      // application/octet-stream as a fallback
-                      MediaType.custom(Option(fi.content_type).filter(_ != "null").filter(_ != "")
-                        .getOrElse("application/octet-stream"), true)
-                        .asInstanceOf[MediaType.Binary],
-                      fi.size,
-                      fi.source
-                    )
+                    // HttpEntity.Default requires positive content length
+                    if (fi.size == 0) HttpEntity.empty(contentType)
+                    else HttpEntity.Default(contentType, fi.size, fi.source)
                 , protocol = protocol
               )
             }.getOrElse(HttpResponse(status = StatusCodes.NotFound, entity = "Result not found"))

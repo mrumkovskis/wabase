@@ -79,24 +79,28 @@ object WabaseDeferredControl extends WabaseDeferredControlFactory {
     } getOrElse(false)
   }
 
-  def extractTimeout(ctx: WabaseRequestContext, req: HttpRequest): QueryTimeout = {
+  private def xDeferredTimeout(req: HttpRequest): Option[Either[Boolean, scala.concurrent.duration.Duration]] =
+    WabaseService.optionalHttpHeaderValuePF(req) {
+      case `X-Deferred`(timeoutString) => `X-Deferred`(timeoutString).timeout
+    }
+
+  /** Timeout for request which is deferred: from X-Deferred header value if specified, else configured
+    * timeout for view name or deferred path segment, else default deferred timeout.
+    * Throws BusinessException if timeout from header exceeds default deferred timeout. */
+  def deferredRequestTimeout(ctx: WabaseRequestContext, req: HttpRequest): QueryTimeout = {
     def deferredTimeout(viewName: Option[String], timeout: Option[Int]): QueryTimeout =
       DeferredControl.deferredTimeout(viewName, timeout,
         DeferredControl.deferredTimeouts, DeferredControl.defaultTimeout)
-
-    // view name or deferred path segment, to look up configured deferred timeout
-    def deferredName = Option(ctx.viewName).orElse(deferredPathSegment(req.uri))
-
-    WabaseService.optionalHttpHeaderValuePF(req) {
-      case `X-Deferred`(timeoutString) => `X-Deferred`(timeoutString).timeout
-    } match {
+    xDeferredTimeout(req) match {
       case Some(Right(timeoutDuration)) => deferredTimeout(None, Option(timeoutDuration.toSeconds.toInt))
-      case Some(_) => deferredTimeout(deferredName, None)
-      // no header - deferred timeout if request is deferred by path, else default jdbc timeout
-      case None => deferredPathSegment(req.uri)
-        .map(segment => deferredTimeout(Some(segment), None))
-        .getOrElse(QueryTimeout(config.getDuration("jdbc.query-timeout").toSeconds.toInt))
+      case _ => deferredTimeout(Option(ctx.viewName).orElse(deferredPathSegment(req.uri)), None)
     }
+  }
+
+  /** Deferred request timeout if request is deferred by X-Deferred header or path, else default jdbc timeout */
+  def extractTimeout(ctx: WabaseRequestContext, req: HttpRequest): QueryTimeout = {
+    if (xDeferredTimeout(req).isDefined || isDeferredPath(req.uri)) deferredRequestTimeout(ctx, req)
+    else QueryTimeout(config.getDuration("jdbc.query-timeout").toSeconds.toInt)
   }
 }
 
