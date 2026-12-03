@@ -1,0 +1,5 @@
+# Date and time columns selected in the route. No view. Accept chooses json or csv.
+on: GET /date-time-types
+do: renderRows(200, (date_time_types {id, on_date, at_time, date_time, timestamptz, timetz}#(id)))
+swagger:
+  paths = : {}

@@ -4,6 +4,7 @@ import com.typesafe.config.ConfigFactory
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.http.scaladsl.Http
 import org.apache.pekko.http.scaladsl.client.RequestBuilding.Post
+import org.apache.pekko.http.scaladsl.marshalling.{Marshal, Marshaller, ToEntityMarshaller}
 import org.apache.pekko.http.scaladsl.model._
 import org.apache.pekko.http.scaladsl.model.headers.{EntityTag, HttpCookie}
 import org.apache.pekko.http.scaladsl.model.ws.{Message, TextMessage, WebSocketRequest}
@@ -73,6 +74,38 @@ object BusinessScenariosSpecs extends Loggable {
   /** Throws BusinessException which is mapped to 400 response so that rethrow of original exception
     * can be distinguished from any other exception (which would be mapped to 500 response) */
   def businessError(message: String): Nothing = throw new BusinessException(message)
+
+  /** Renders rows from a route tresql argument with the same content negotiation as a view list.
+    * The result is already a list of maps (a tresql `Result` cannot be a handler argument), so column
+    * order and JDBC classes — `OffsetDateTime`, `OffsetTime` — come from that list. */
+  def renderRows(statusCode: Int, rows: Seq[Map[String, Any]], ctx: WabaseRequestContext): Future[HttpResponse] = {
+    implicit val as: ActorSystem = ctx.as
+    implicit val ec: ExecutionContext = as.dispatcher
+    acceptedContentType(ctx.req).flatMap { contentType =>
+      val data = if (rows == null) Iterator.empty else rows.iterator
+      ctx.wabase.qe.renderedSource(data, contentType, null, isCollection = true)(
+        WabaseAppConfig.SerializationBufferSize,
+        WabaseAppConfig.SerializationBufferMaxFileSize,
+      ).map { case (src, length) =>
+        val entity = length match {
+          case Some(l) => HttpEntity(contentType, l, src)
+          case None    => HttpEntity.Chunked.fromData(contentType, src)
+        }
+        HttpResponse(statusCode, entity = entity)
+      }
+    }
+  }
+
+  private def acceptedContentType(req: HttpRequest)(implicit ec: ExecutionContext): Future[ContentType] = {
+    val marshallers = ResultRenderers.renderers.keys.toList.map { contentType =>
+      // Empty entity's content type is none/none. The negotiated type has to be on the entity
+      // because renderedSource looks that value up in ResultRenderers.renderers.
+      Marshaller.withFixedContentType[Unit, MessageEntity](contentType)(_ =>
+        HttpEntity.Strict(contentType, ByteString.empty))
+    }
+    implicit val marshaller: ToEntityMarshaller[Unit] = Marshaller.oneOf(marshallers: _*)
+    Marshal(()).toResponseFor(req).map(_.entity.contentType)
+  }
 
   def identityCsrfCookieTransformer(cookie: HttpCookie): HttpCookie = cookie
 

@@ -1,0 +1,10 @@
+table: date_time_types
+columns:
+- id          ! long
+- on_date       date
+- at_time       time
+- date_time     dateTime
+- timestamptz   timestamptz
+- timetz        timetz
+pk:
+- id
