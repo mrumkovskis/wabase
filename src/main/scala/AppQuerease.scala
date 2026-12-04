@@ -176,6 +176,24 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
   override def convertToType(value: Any, targetClass: Class[_]): Any =
     Format.convertToType(value, targetClass)
 
+  /** Use json parser because yaml forbids some C0 control characters which are valid json.
+    * String length limit is borer.transform.json.decoding, not the request decoding limit. */
+  private lazy val jsonColumnDecoder =
+    new CborOrJsonAnyValueDecoder(config.getConfig("borer.transform.json.decoding"))
+
+  protected def parseJson(json: String, label: String): Any = {
+    jsonColumnDecoder.decode[Map[String, Any]](
+      ByteString(json),
+      mapZero = () => Map.empty[String, Any],
+    )
+  }
+
+  override protected def parseColumnValue(value: Any, label: String): Any = {
+    try parseJson(s"$value", label) catch {
+      case NonFatal(ex) => parseYaml(s"$value", label)
+    }
+  }
+
   @annotation.nowarn("msg=Manifest")
   lazy val resultRenderersFactory = getObjectOrNewInstance[ResultRenderersFactory](
     config, "result-renderers.factory-class", "result renderers factory"
