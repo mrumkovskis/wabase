@@ -631,6 +631,7 @@ class CsvResultRenderer(writer: io.Writer) extends TableResultRenderer {
   protected def csvValue(v: Any): String = Option(v).map{
     case n: java.lang.Number => String.valueOf(n)
     case t: Timestamp => xlsxDateTime(t)
+    case t: java.sql.Time => t.toString
     case d: jDate => xsdDate(d)
     case x => x.toString
   }.map(escapeValue).getOrElse("")
