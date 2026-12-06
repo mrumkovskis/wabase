@@ -1,0 +1,9 @@
+path:     /backdoor/tresql_transaction
+request:  "[
+  +wabase_pg:date_time_types {id, on_date, at_time, date_time, timestamptz, timetz} [1, '2024-03-15', '10:15:30', '2024-03-15 10:15:30',        '2024-03-15 10:15:30+02:00',        '10:15:30+02:00'],
+  +wabase_pg:date_time_types {id, on_date, at_time, date_time, timestamptz, timetz} [2, '2024-10-12', '10:42:00', '2024-10-12 06:11:08.382568', '2024-10-12 06:11:08.382568+07:00', '10:42:00+02:00'],
+  +wabase_pg:date_time_types {id, on_date, at_time, date_time, timestamptz, timetz} [3, '2024-12-31', '23:59:59', '2024-12-31 23:59:59.123',    '2024-03-15 23:59:59.123+00:00',    '23:59:59-05:30'],
+  +wabase_pg:date_time_types {id, on_date, at_time, date_time, timestamptz, timetz} [4, null, null, null, null, null]
+  ]"
+response:
+  result: ok

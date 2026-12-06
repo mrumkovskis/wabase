@@ -3,3 +3,9 @@ on: GET /date-time-types
 do: renderRows(200, (date_time_types {id, on_date, at_time, date_time, timestamptz, timetz}#(id)))
 swagger:
   paths = : {}
+
+# Same columns from PostgreSQL pool wabase_pg. No view. Accept chooses json or csv.
+on: GET /pg-date-time-types
+do: renderRows(200, (|wabase_pg:date_time_types {id, on_date, at_time, date_time, timestamptz, timetz}#(id)))
+swagger:
+  paths = : {}

@@ -18,6 +18,8 @@ import org.wabase.handlers.CacheConditionHandlers.conditional
 import org.wabase.WabaseService.{MediaTypes, RequestHandler}
 import org.wabase.WabaseUnmarshallers.mapUnmarshaller
 import org.wabase._
+import org.tresql.Query
+import org.wabase.AppMetadata.DbAccessKey
 import org.wabase.ds.ConnectionPools
 import org.wabase.swagger.WabaseSwaggerGenerator
 
@@ -26,8 +28,12 @@ import scala.concurrent.{Await, ExecutionContext, Future}
 import scala.util.Try
 
 object BusinessScenariosSpecs extends Loggable {
-  def executeStatements(statements: String*): Unit = {
-    val conn = ConnectionPools(TresqlResourcesConf.DefaultCpName).getConnection()
+  def executeStatements(statements: String*): Unit =
+    executeStatementsOn(TresqlResourcesConf.DefaultCpName, statements)
+
+  /** Runs statements on one pool and commits. PostgreSQL keeps DDL in the transaction. */
+  def executeStatementsOn(poolName: String, statements: Seq[String]): Unit = {
+    val conn = ConnectionPools(poolName).getConnection()
     try {
       val statement = conn.createStatement
       try statements foreach { st =>
@@ -38,6 +44,7 @@ object BusinessScenariosSpecs extends Loggable {
             throw ex
         }
       } finally statement.close()
+      conn.commit()
     } finally conn.close()
   }
 
@@ -237,11 +244,41 @@ class BusinessScenariosSpecs extends BusinessScenariosBaseSpecs("http_tests") {
   override def scenariosAutoLogin  = false
   override def scenariosAutoLogout = false
 
+  /** `db:table` names a table in that database. A bare name uses the default database. */
+  private def dbAndTable(spec: String): (String, String) = {
+    val trimmed = spec.trim
+    val colon = trimmed.indexOf(':')
+    if (colon < 0) (null, trimmed)
+    else (trimmed.substring(0, colon).trim, trimmed.substring(colon + 1).trim)
+  }
+
+  private def tableSpecs(pathSuffix: String): Seq[String] =
+    pathSuffix.split(",").toSeq.map(_.trim).filter(_.nonEmpty)
+
+  private def poolName(db: String): String =
+    if (db == null || db.isEmpty) TresqlResourcesConf.DefaultCpName else db
+
+  private def isPostgresql(db: String): Boolean =
+    config.getString(s"jdbc.cp.${poolName(db)}.jdbcUrl").startsWith("jdbc:postgresql:")
+
+  /** Databases named in tresql (`+db:table`, `|db:query`) that need their own connection. */
+  private def extraDbs(tresql: String): Seq[DbAccessKey] = {
+    val parser = new org.tresql.QueryParser
+    parser.traverser(parser.dbExtractor)(Nil: List[org.tresql.ast.Db])(parser.parseExp(tresql))
+      .flatMap(d => Option(d.db))
+      .distinct
+      .map(DbAccessKey(_))
+  }
+
   def createTables(tableNames: Seq[String]): Unit = {
-    val tableDefs  = tableNames.map { tableName => qe.tableMetadata.tableDef(tableName, null) }.toVector
-    val generator  = DdlGenerator.hsqldb()
-    val statements = generator.schema(tableDefs).split(";[\r\n]+").toSeq
-    executeStatements(statements: _*)
+    // Option key: groupBy cannot use null for the default database
+    tableNames.map(dbAndTable).groupBy(spec => Option(spec._1)).foreach { case (dbOpt, specs) =>
+      val db = dbOpt.orNull
+      val tableDefs = specs.map { case (_, tableName) => qe.tableMetadata.tableDef(tableName, db) }.toVector
+      val generator = if (isPostgresql(db)) DdlGenerator.postgresql() else DdlGenerator.hsqldb()
+      val statements = generator.schema(tableDefs).split(";[\r\n]+").toSeq.filter(_.trim.nonEmpty)
+      executeStatementsOn(poolName(db), statements)
+    }
   }
 
   override def backdoorAction(requestInfo: RequestInfo, context: Map[String, Any], map: Map[String, Any]): Any = {
@@ -251,15 +288,23 @@ class BusinessScenariosSpecs extends BusinessScenariosBaseSpecs("http_tests") {
       val statements = seqNames.map { seqName => s"create sequence $seqName start with 1;" }
       executeStatements(statements: _*)
     } else if (path.startsWith("/backdoor/create-tables/")) {
-      createTables(path.substring("/backdoor/create-tables/".length).split(",").toSeq)
+      createTables(tableSpecs(path.substring("/backdoor/create-tables/".length)))
     } else if (path.startsWith("/backdoor/drop-sequences/")) {
       val seqNames   = path.substring("/backdoor/drop-sequences/".length).split(",").toSeq
       val statements = seqNames.map { seqName => s"drop sequence $seqName;" }
       executeStatements(statements: _*)
     } else if (path.startsWith("/backdoor/drop-tables/")) {
-      val tableNames = path.substring("/backdoor/drop-tables/".length).split(",").toSeq
-      val statements = tableNames.map { tableName => s"drop table $tableName;" }
-      executeStatements(statements: _*)
+      tableSpecs(path.substring("/backdoor/drop-tables/".length))
+        .map(dbAndTable).groupBy(spec => Option(spec._1)).foreach { case (dbOpt, specs) =>
+          val statements = specs.map { case (_, tableName) => s"drop table $tableName;" }
+          executeStatementsOn(poolName(dbOpt.orNull), statements)
+        }
+    } else if (path == "/backdoor/tresql_transaction") {
+      val tresql = requestInfo.requestString
+      db.newTransaction(extraDb = extraDbs(tresql)) { implicit res =>
+        Query(tresql, context)
+      }
+      Map("result" -> "ok")
     } else {
       super.backdoorAction(requestInfo, context, map)
     }

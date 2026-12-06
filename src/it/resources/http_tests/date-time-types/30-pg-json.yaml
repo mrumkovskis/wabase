@@ -1,0 +1,30 @@
+path: /pg-date-time-types
+headers:
+  Accept: application/json
+response_headers:
+  Content-Type: application/json
+response:
+- id: 1
+  on_date: "2024-03-15"
+  at_time: "10:15:30"
+  date_time: "2024-03-15 10:15:30"
+  timestamptz: "2024-03-15T08:15:30Z"
+  timetz: "10:15:30+02:00"
+- id: 2
+  on_date: "2024-10-12"
+  at_time: "10:42:00"
+  date_time: "2024-10-12 06:11:08.382568"
+  timestamptz: "2024-10-11T23:11:08.382568Z"
+  timetz: "10:42:00+02:00"
+- id: 3
+  on_date: "2024-12-31"
+  at_time: "23:59:59"
+  date_time: "2024-12-31 23:59:59.123"
+  timestamptz: "2024-03-15T23:59:59.123Z"
+  timetz: "23:59:59-05:30"
+- id: 4
+  on_date: null
+  at_time: null
+  date_time: null
+  timestamptz: null
+  timetz: null

@@ -1,2 +1,2 @@
-path:     /backdoor/drop-tables/date_time_types
+path:     /backdoor/drop-tables/date_time_types,  wabase_pg:date_time_types
 response:

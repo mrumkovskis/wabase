@@ -12,6 +12,16 @@ jobs:
         os:     [ubuntu-24.04]    # TODO macos-latest, windows-latest
         java:   [11] #, 17, 21]   # TODO
         scala:  ["2.12.21", "2.13.18", "3.3.9"]
+    services:
+      postgres:
+        image: postgres:latest
+        env:
+          POSTGRES_DB:        wabase
+          POSTGRES_PASSWORD:  wabase
+          POSTGRES_USER:      wabase
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
     steps:
     - name: Checkout
       uses: actions/checkout@v7
