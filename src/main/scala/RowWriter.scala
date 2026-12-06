@@ -151,10 +151,17 @@ trait RowWriters { this: QuereaseProvider =>
     import org.wabase.spreadsheet.xlsxml._
 
     val headerStyle = Style("header", null, Font.BOLD)
+    val timeStyle   = Style("st", NumberFormat.TIME_HMS, null)
     val streamer = new XlsXmlStreamer(writer)
 
+    private def cellStyle(value: Any): Style =
+      value match {
+        case _: java.sql.Time => timeStyle
+        case _ => null
+      }
+
     override def header() = {
-      streamer.startWorkbook(Seq(headerStyle))
+      streamer.startWorkbook(Seq(headerStyle, timeStyle))
       streamer.startWorksheet("dati")
       streamer.startTable
       streamer.startRow
@@ -163,7 +170,7 @@ trait RowWriters { this: QuereaseProvider =>
     }
     override def row(r: Row) = {
       streamer.startRow
-      values(r) foreach { (v: Any) => streamer.cell(v) }
+      values(r) foreach { (v: Any) => streamer.cell(v, cellStyle(v)) }
       streamer.endRow
     }
     override def footer() = {

@@ -91,8 +91,16 @@ class OdsContentStreamer(val out: Writer, styles: List[OdsStyle] = Nil) {
                  |        <number:text>:</number:text>
                  |        <number:seconds number:style="long" />
                  |     </number:date-style>
+                 |     <number:time-style style:name="N3">
+                 |        <number:hours number:style="long" />
+                 |        <number:text>:</number:text>
+                 |        <number:minutes number:style="long" />
+                 |        <number:text>:</number:text>
+                 |        <number:seconds number:style="long" />
+                 |     </number:time-style>
                  |     <style:style style:name="N1" style:family="table-cell" style:data-style-name="N1" />
                  |     <style:style style:name="N2" style:family="table-cell" style:data-style-name="N2" />
+                 |     <style:style style:name="N3" style:family="table-cell" style:data-style-name="N3" />
                  |""".stripMargin
 
     styles.filter(_.family=="table-cell").foreach{style =>
@@ -106,6 +114,10 @@ class OdsContentStreamer(val out: Writer, styles: List[OdsStyle] = Nil) {
            |</style:style>""".stripMargin
       out write
         s"""<style:style style:name="${style.name}_N2" style:family="${style.family}" style:data-style-name="N2">
+           |${style.body}
+           |</style:style>""".stripMargin
+      out write
+        s"""<style:style style:name="${style.name}_N3" style:family="${style.family}" style:data-style-name="N3">
            |${style.body}
            |</style:style>""".stripMargin
     }
@@ -171,6 +183,17 @@ class OdsContentStreamer(val out: Writer, styles: List[OdsStyle] = Nil) {
         t = "float"
         a = "office:value"
         v = n.toString
+      // Time extends Date. The date arm would write 1970-01-01.
+      case time: java.sql.Time =>
+        val nanos = time.toLocalTime.toNanoOfDay
+        val hours = nanos / 3600000000000L
+        val minutes = (nanos / 60000000000L) % 60
+        val seconds = (nanos / 1000000000L) % 60
+        t = "time"
+        a = "office:time-value"
+        v = s"PT${hours}H${minutes}M${seconds}S"
+        s = "N3"
+        l = time.toString
       case d: java.util.Date =>
         t = "date"
         a = "office:date-value"

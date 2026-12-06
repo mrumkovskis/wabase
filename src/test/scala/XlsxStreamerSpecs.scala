@@ -5,6 +5,7 @@ import org.scalatest.matchers.should.Matchers
 import org.wabase.spreadsheet.xlsx._
 
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream}
+import java.sql.Time
 import java.time.{LocalDate, LocalDateTime, ZoneOffset}
 import java.util.zip.ZipInputStream
 
@@ -56,6 +57,10 @@ class XlsxStreamerSpecs extends AnyFlatSpec with Matchers {
       s.cell(42)
       s.cell(null)
       s.cell(" keep ")
+      s.cell(Time.valueOf("12:00:00"))
+      s.cell(Time.valueOf("10:15:30"))
+      s.cell(Time.valueOf("00:00:00"))
+      s.cell(Time.valueOf("12:00:00"), "header")
       s.endRow
       s.endTable
       s.startTable("more")
@@ -77,8 +82,14 @@ class XlsxStreamerSpecs extends AnyFlatSpec with Matchers {
     sheet should include ("""t="b"><v>1</v>""")
     sheet should include ("<v>42</v>")
     sheet should include ("""xml:space="preserve"> keep </t>""")
-    // 0 default, 1 N1, 2 N2, 3 header
-    sheet should include ("""r="A1" s="3" t="inlineStr"""")
+    // 12:00:00 is exactly half a day. 10:15:30 is 36930/86400 at 12 decimal places.
+    sheet should include ("""s="3"><v>0.5</v>""")
+    sheet should include ("""s="3"><v>0.427430555556</v>""")
+    sheet should include ("""s="3"><v>0</v>""")
+    // header_N3 follows header, header_N1, header_N2
+    sheet should include ("""s="7"><v>0.5</v>""")
+    // 0 default, 1 N1, 2 N2, 3 N3, 4 header
+    sheet should include ("""r="A1" s="4" t="inlineStr"""")
 
     val sheet2 = parts("xl/worksheets/sheet2.xml")
     sheet2 should include ("<f>SUM(A1)</f><v>1</v>")
@@ -87,6 +98,7 @@ class XlsxStreamerSpecs extends AnyFlatSpec with Matchers {
     parts("xl/workbook.xml") should include ("""name="data"""")
     parts("xl/workbook.xml") should include ("""name="more"""")
     parts("xl/styles.xml") should include ("""formatCode="yyyy-mm-dd"""")
+    parts("xl/styles.xml") should include ("""formatCode="hh:mm:ss"""")
     parts("xl/styles.xml") should include ("<b/>")
     parts("[Content_Types].xml") should include (
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml")

@@ -12,7 +12,7 @@ import java.util.zip.{ZipEntry, ZipOutputStream}
 import scala.collection.mutable.{LinkedHashMap, ListBuffer}
 
 /** Cell style for a transitional workbook. `numFmt` is an Excel format code; null is General.
-  * Each style also gets `name_N1` (date) and `name_N2` (date-time) variants.
+  * Each style also gets `name_N1` (date), `name_N2` (date-time), and `name_N3` (time) variants.
   */
 case class XlsxStyle(name: String, numFmt: String = null, bold: Boolean = false)
 
@@ -20,8 +20,9 @@ case class XlsxStyle(name: String, numFmt: String = null, bold: Boolean = false)
   * Call [[XlsxStreamer.zipStream]] for the ZIP stream: the JDK's UTF-8 `ZipOutputStream` sets
   * the ZIP language-encoding flag, which Excel 2007 rejects.
   *
-  * Dates are Excel serials (1900 date system). `N1` is `yyyy-mm-dd`, `N2` is `yyyy-mm-dd hh:mm:ss`.
-  * A date written with style `header` uses `header_N1` / `header_N2` when that variant exists.
+  * Dates are Excel serials (1900 date system). `N1` is `yyyy-mm-dd`, `N2` is `yyyy-mm-dd hh:mm:ss`,
+  * `N3` is `hh:mm:ss` (a fraction of a day). A value written with style `header` uses
+  * `header_N1` / `header_N2` / `header_N3` when that variant exists.
   */
 class XlsxStreamer(val zip: ZipOutputStream, styles: List[XlsxStyle] = Nil) {
   protected val out: Writer = new OutputStreamWriter(zip, "UTF-8")
@@ -30,6 +31,7 @@ class XlsxStreamer(val zip: ZipOutputStream, styles: List[XlsxStyle] = Nil) {
   private val MaxCols = 16384
   private val DateFormat = "yyyy-mm-dd"
   private val DateTimeFormat = "yyyy-mm-dd hh:mm:ss"
+  private val TimeFormat = "hh:mm:ss"
   private val Epoch = LocalDate.of(1899, 12, 30)
   private val ExcelLeapDay = LocalDate.of(1900, 3, 1)
   private val NanosPerDay = new JBigDecimal(86400000000000L)
@@ -50,6 +52,7 @@ class XlsxStreamer(val zip: ZipOutputStream, styles: List[XlsxStyle] = Nil) {
   xfs += Xf(0, 0)
   addStyle("N1", DateFormat, bold = false)
   addStyle("N2", DateTimeFormat, bold = false)
+  addStyle("N3", TimeFormat, bold = false)
   styles.foreach(register)
 
   def startWorkbook: Unit = ()
@@ -164,6 +167,7 @@ class XlsxStreamer(val zip: ZipOutputStream, styles: List[XlsxStyle] = Nil) {
     addStyle(style.name, style.numFmt, style.bold)
     addStyle(style.name + "_N1", DateFormat, style.bold)
     addStyle(style.name + "_N2", DateTimeFormat, style.bold)
+    addStyle(style.name + "_N3", TimeFormat, style.bold)
   }
 
   private def addStyle(name: String, numFmt: String, bold: Boolean): Unit =
@@ -256,6 +260,9 @@ class XlsxStreamer(val zip: ZipOutputStream, styles: List[XlsxStyle] = Nil) {
         dateTimeBody(d.toLocalDateTime)
       case d: java.sql.Date =>
         ("N1", (null, "<v>" + dateSerial(d.toLocalDate).toString + "</v>"))
+      // Time extends Date, and Time.toInstant throws.
+      case time: java.sql.Time =>
+        timeBody(time.toLocalTime)
       case d: java.time.Instant =>
         dateTimeBody(LocalDateTime.ofInstant(d, ZoneOffset.UTC))
       case d: java.util.Date =>
@@ -271,6 +278,16 @@ class XlsxStreamer(val zip: ZipOutputStream, styles: List[XlsxStyle] = Nil) {
     val midnight = d.toLocalTime.toNanoOfDay == 0
     val style = if (midnight) "N1" else "N2"
     (style, (null, "<v>" + dateTimeSerial(d) + "</v>"))
+  }
+
+  /** Time of day as a fraction of a day. `12:00:00` is `0.5`. */
+  private def timeBody(t: java.time.LocalTime): (String, (String, String)) = {
+    val nanos = t.toNanoOfDay
+    val serial =
+      if (nanos == 0) "0"
+      else new JBigDecimal(nanos).divide(NanosPerDay, 12, RoundingMode.HALF_UP)
+        .stripTrailingZeros.toPlainString
+    ("N3", (null, "<v>" + serial + "</v>"))
   }
 
   private def inlineString(s: String, formula: Boolean): (String, (String, String)) = {

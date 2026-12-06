@@ -1,6 +1,8 @@
 package org.wabase.spreadsheet.xlsxml
 
 import java.io._
+import java.math.{BigDecimal => JBigDecimal}
+import java.math.RoundingMode
 import java.time.format.DateTimeFormatter
 import java.time.{LocalDateTime, ZoneOffset}
 import org.wabase.Format
@@ -29,6 +31,7 @@ object NumberFormat {
   val DATE_TIME_HM      = NumberFormat("""yyyy\-mm\-dd\ hh:mm""")
   val DATE_TIME_HMS     = NumberFormat("""yyyy\-mm\-dd\ hh:mm:ss""")
   val DATE_TIME_HMS_MS  = NumberFormat("""yyyy\-mm\-dd\ hh:mm:ss.000""")
+  val TIME_HMS          = NumberFormat("""hh:mm:ss""")
 }
 case class Style(id: String, numberFormat: NumberFormat = null, font: Font = null) {
   require(id != null, "Style id must not be null")
@@ -54,6 +57,7 @@ case class Cell(type_ : DataType, value: String, style: Style)
 class XlsXmlStreamer(val out: Writer) {
   private val xlsXmlDateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS")
+  private val NanosPerDay = new JBigDecimal(86400000000000L)
 
   def startWorkbook(styles: Seq[Style]): Unit = {
     out write """  |<?xml version="1.0" encoding="UTF-8"?>
@@ -101,6 +105,11 @@ class XlsXmlStreamer(val out: Writer) {
       case d: java.sql.Date =>
         t = DATE_TIME
         v = d.toLocalDate.atStartOfDay.format(xlsXmlDateTimeFormatter)
+      // Time extends Date, and Time.toInstant throws. Value is a fraction of a day;
+      // pair it with NumberFormat.TIME_HMS so Excel shows hh:mm:ss.
+      case time: java.sql.Time =>
+        t = NUMBER
+        v = excelTimeSerial(time.toLocalTime)
       case d: java.time.Instant =>
         t = DATE_TIME
         v = LocalDateTime.ofInstant(d, ZoneOffset.UTC).format(xlsXmlDateTimeFormatter)
@@ -127,6 +136,15 @@ class XlsXmlStreamer(val out: Writer) {
     }
     out write "</Cell>"
   }
+
+  /** Same day-fraction as XLSX `N3`. `12:00:00` is `0.5`. */
+  private def excelTimeSerial(time: java.time.LocalTime): String = {
+    val nanos = time.toNanoOfDay
+    if (nanos == 0) "0"
+    else new JBigDecimal(nanos).divide(NanosPerDay, 12, RoundingMode.HALF_UP)
+      .stripTrailingZeros.toPlainString
+  }
+
   def endRow: Unit = {
     out write "</Row>\n"
   }
