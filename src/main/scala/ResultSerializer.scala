@@ -607,17 +607,6 @@ object BorerNestedArraysTransformer {
     cborDecodingConfig:   Cbor.DecodingConfig,
     jsonDecodingConfig:   Json.DecodingConfig,
   ) extends GraphStage[SourceShape[ByteString]] {
-    // Previous constructor, kept for binary compatibility with 8.1.2.
-    def this(
-      createTransformable: () => InputStream,
-      createEncoder:       EncoderFactory,
-      transformFrom:       Target,
-      bufferSizeHint:      Int,
-    ) = this(
-      createTransformable, createEncoder, transformFrom, bufferSizeHint,
-      BorerNestedArraysTransformer.defaultCborDecodingConfig,
-      BorerNestedArraysTransformer.defaultJsonDecodingConfig,
-    )
     val out = Outlet[ByteString]("BorerNestedArraysTransformerSource.out")
     override val shape: SourceShape[ByteString] = SourceShape(out)
     override def createLogic(attrs: Attributes): GraphStageLogic = new GraphStageLogic(shape) {
@@ -653,16 +642,6 @@ object BorerNestedArraysTransformer {
     cborDecodingConfig: Cbor.DecodingConfig,
     jsonDecodingConfig: Json.DecodingConfig,
   ) extends GraphStage[FlowShape[ByteString, ByteString]] {
-    // Previous constructor, kept for binary compatibility with 8.1.2.
-    def this(
-      createEncoder:  EncoderFactory,
-      transformFrom:  Target,
-      bufferSizeHint: Int,
-    ) = this(
-      createEncoder, transformFrom, bufferSizeHint,
-      BorerNestedArraysTransformer.defaultCborDecodingConfig,
-      BorerNestedArraysTransformer.defaultJsonDecodingConfig,
-    )
     val in = Inlet[ByteString]("BorerNestedArraysTransformerFlow.in")
     val out = Outlet[ByteString]("BorerNestedArraysTransformerFlow.out")
     override val shape = FlowShape.of(in, out)
