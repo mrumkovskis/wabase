@@ -6,7 +6,7 @@ import io.bullet.borer.Codec
 import org.tresql.ast._
 import org.tresql.metadata.{Par, Procedure, ReturnType}
 import CompilerAst._
-import org.wabase.AppMetadata.Action.{ConfType, FoldOp, Op, OpResultType, SetHttpHeadersOp, Step, ValueConcats, VariableTransform}
+import org.wabase.AppMetadata.Action.{Cmd, ConfType, FoldOp, Op, OpResultType, SetHttpHeadersOp, Step, ValueConcats, VariableTransform}
 import org.wabase.AppMetadata.{Action, DbAccessKey}
 
 object CacheIo {
@@ -65,6 +65,7 @@ object CacheIo {
   implicit val emailAttachmentCodec: Codec[Action.Email.Attachment] = deriveCodec[Action.Email.Attachment]
   implicit val trUriCodec: Codec[TresqlUri.Tresql] = deriveCodec[TresqlUri.Tresql]
   implicit val confTypeCodec: Codec[ConfType] = deriveAllCodecs[ConfType]
+  implicit val cmdCodec: Codec[Cmd] = deriveCodec[Cmd]
   // for codecs below must specify type explicitly for derive macro to work
   implicit lazy val opCodec: Codec[Op] = deriveAllCodecs[Op]
   implicit lazy val tresqlCodec: Codec[Action.Tresql] = deriveCodec[Action.Tresql]

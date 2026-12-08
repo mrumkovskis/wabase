@@ -1336,6 +1336,26 @@ class OpParser(val viewName: String, tmd: TableMetadata, cl: ClassLoader)
     (opt(opResultType) <~ "extract\\s+entity".r) ~ opt("from\\b".r ~> operation) ~ opt("using\\b".r ~> ident) ^^ {
       case conformTo ~ op ~ decoder => ExtractHttpEntity(conformTo, decoder.orNull, op.orNull)
     } named "extract-entity"
+  def cmdsOp: MemParser[Cmds] = {
+    /** Environment variables as name, value pairs - `{'NAME_1', value_1, 'NAME_2', value_2, ...}`.
+      * Column count of literal query must be even, other expressions are checked at runtime. */
+    def envParser: MemParser[Tresql] = (("(" ~> expr <~ ")") | expr) ^? ({
+      case e if (e match {
+        case ast.Query(_, _, ast.Cols(cols, _), _, _, _, _) => cols.size % 2 == 0
+        case _ => true
+      }) => Tresql(e.tresql, traverser(dbExtractor)(Nil)(e))
+    }, e => s"cmd env must have even number of columns - name, value pairs, found: ${e.tresql}") named "env-parser"
+    val Env = Arg("env", envParser)
+    val Wd = Arg("wd", bracesTresql)
+    val Timeout = Arg("timeout", bracesTresql)
+    val args = Seq(Env, Wd, Timeout)
+    def cmdOp: MemParser[Cmd] = "cmd\\b".r ~> bracesTresql ~ namedArgs(args) <~ noIllegalArg(args) ^^ {
+      case cmd ~ a => Cmd(cmd, env = a.orNull(Env), wd = a.orNull(Wd), timeout = a.orNull(Timeout))
+    } named "cmd-op"
+    rep1sep(cmdOp, "|>") ~ opt("from\\b".r ~> operation) ^^ {
+      case cmds ~ in => Cmds(cmds, in.orNull)
+    }
+  } named "cmds-op"
   def foreachFoldOp: MemParser[FoldOp] = ("fold" ~ "(") ~> (varName <~ ",") ~ (varName <~ ")") ~ operation ^^ {
     case res ~ el ~ op => FoldOp(res, el, op)
   } named "foreach-fold-op"
@@ -1432,7 +1452,7 @@ class OpParser(val viewName: String, tmd: TableMetadata, cl: ClassLoader)
   def operation: MemParser[Op] = (commit | rollback | throwOp | redirect | response | viewOp | confOp | uniqueOp |
     httpOp | dbOp | foreachOp | ifElseOp | elseOp | msgReadOp | msgSendOp | msgMultiSendOp | msgAdminOp |
     resourceOp | fileOp | toFileOp | templateOp | emailOp |
-    jsonCodecOp | httpHeaderOp | httpCookieOp | extractPartsOp | extractEntityOp |
+    jsonCodecOp | httpHeaderOp | httpCookieOp | extractPartsOp | extractEntityOp | cmdsOp |
     thisOp | bracesOp | invocationOp | tresqlOp) named "operation"
 
   private def opResultType: MemParser[OpResultType] = {
@@ -1807,6 +1827,8 @@ object AppMetadata extends Loggable {
     }
     case class Conf(param: String, paramType: ConfType = null) extends Op
     case class JsonCodec(encode: Boolean, op: Op) extends Op
+    case class Cmd(cmd: Tresql, env: Tresql = null, wd: Tresql = null, timeout: Tresql = null)
+    case class Cmds(pipeline: List[Cmd], in: Op = null) extends Op
     /** This operation exists only in parsing stage for if operation */
     case class Else(action: Action) extends BlockOp
     case class Block(action: Action) extends BlockOp
@@ -1890,6 +1912,7 @@ object AppMetadata extends Loggable {
         case i: Invocation => i.args.foldLeft(state)(opTrav(_)(_))
         case ExtractHttpEntity(_, _, o) => opTrav(state)(o)
         case ExtractParts(_, o) => opTrav(state)(o)
+        case Cmds(_, in) => opTrav(state)(in)
       }
       state => extractor(state) orElse traverse(state)
     }
@@ -1998,6 +2021,10 @@ object AppMetadata extends Loggable {
             case Invocation(_, _, o, _) => o.foldLeft(state)(opTresqlTrav(_)(_))
             case ExtractHttpEntity(_, _, o) => opTrTr(o)
             case ExtractParts(_, o) => opTrTr(o)
+            case Cmds(pipeline, in) =>
+              pipeline.foldLeft(opTrTr(in)) { (s, c) =>
+                Seq(c.cmd, c.env, c.wd, c.timeout).foldLeft(s)((st, t) => us(st, nv(st.value)(t)))
+              }
           }
         }
         opTraverser(opTresqlTrav, stepTresqlTrav) { state => extractor(state) orElse traverse(state) }
