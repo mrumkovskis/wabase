@@ -200,10 +200,13 @@ object AppQuereaseCmdOps {
   private val ioDispatcher = ActorAttributes.dispatcher("app.cmd.io-dispatcher")
 
   /** Kills process and its descendants (e.g. commands started by `sh -c`), which would otherwise keep
-    * stdout open. Descendants are killed first - when parent exits they are reparented and cannot be found. */
+    * stdout open. Parent is killed first - killed child would let the parent continue and possibly exit
+    * with code 0. Descendants are collected before that - when parent exits they are reparented and
+    * cannot be found. */
   private def destroyTree(p: Process): Unit = if (p.isAlive) {
-    p.descendants().forEach(d => { d.destroyForcibly(); () })
+    val descendants = p.descendants().toArray.toList.map(_.asInstanceOf[ProcessHandle])
     p.destroyForcibly()
+    descendants.foreach(_.destroyForcibly())
   }
 
   private def stderrTail(f: File): String = {
