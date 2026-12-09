@@ -17,11 +17,15 @@ import scala.concurrent.{Await, Future}
 class CmdOpsSpecs extends FlatSpec with Matchers with TestQuereaseInitializer {
   implicit val system: ActorSystem = ActorSystem("cmd-ops-specs")
   implicit var qr: QuereaseResources = _
+  private var zeroGraceQuerease: AppQuerease = _
 
   override def beforeAll(): Unit = {
     querease = new TestQuerease("/cmd-ops-specs-metadata.yaml") {
       // no http request - fallback is used for named step entity read and unconsumed cmd output kill
       override protected lazy val strictEntityTimeoutFallback: FiniteDuration = 3.seconds
+    }
+    zeroGraceQuerease = new TestQuerease("/cmd-ops-specs-metadata.yaml") {
+      override protected lazy val cmdKillGracePeriod: FiniteDuration = Duration.Zero
     }
     qio = new AppQuereaseIo[Dto](querease)
     super.beforeAll()
@@ -36,8 +40,8 @@ class CmdOpsSpecs extends FlatSpec with Matchers with TestQuereaseInitializer {
     finally Await.result(system.terminate(), 30.seconds)
 
   private def await[T](f: Future[T]): T = Await.result(f, 30.seconds)
-  private def action(view: String, data: Map[String, Any] = Map.empty): QuereaseResult =
-    await(querease.doAction(view, "get", data, Map.empty).transform(identity, (e: Throwable) => e match {
+  private def action(view: String, data: Map[String, Any] = Map.empty, qe: AppQuerease = null): QuereaseResult =
+    await(Option(qe).getOrElse(querease).doAction(view, "get", data, Map.empty).transform(identity, (e: Throwable) => e match {
       case e: QuereaseActionException if e.getCause != null => e.getCause
       case e => e
     })(system.dispatcher))
@@ -46,8 +50,8 @@ class CmdOpsSpecs extends FlatSpec with Matchers with TestQuereaseInitializer {
     case x => fail(s"HttpEntityResult expected, got: $x")
   }
   /** Runs action, reads whole cmd output */
-  private def output(view: String, data: Map[String, Any] = Map.empty): String =
-    await(entity(action(view, data)).entity.dataBytes.runWith(Sink.fold(ByteString.empty)(_ ++ _))).utf8String
+  private def output(view: String, data: Map[String, Any] = Map.empty, qe: AppQuerease = null): String =
+    await(entity(action(view, data, qe)).entity.dataBytes.runWith(Sink.fold(ByteString.empty)(_ ++ _))).utf8String
   private def value(res: QuereaseResult): Any = res match {
     case TresqlResult(SingleValueResult(v)) => v
     case x => fail(s"Single value result expected, got: $x")
@@ -134,6 +138,38 @@ class CmdOpsSpecs extends FlatSpec with Matchers with TestQuereaseInitializer {
     val (e, time) = timed(intercept[CmdException](output("cmd_timeout_descendants")))
     e.getMessage should include ("killed after timeout 300 milliseconds")
     time should be < 5000L
+  }
+
+  it should "fail on timeout when command handles SIGTERM and exits with 0" in {
+    val (e, time) = timed(intercept[CmdException](output("cmd_timeout_term_handled")))
+    e.getMessage should include ("killed after timeout 300 milliseconds")
+    time should be < 2000L // exits on SIGTERM, before grace period
+  }
+
+  it should "kill with SIGKILL after grace period when command ignores SIGTERM" in {
+    val (e, time) = timed(intercept[CmdException](output("cmd_timeout_term_ignored")))
+    e.getMessage should include ("killed after timeout 300 milliseconds")
+    time should be >= 2000L // reference.conf app.cmd.kill-grace-period = 2s
+    time should be < 6000L
+  }
+
+  it should "kill child started during grace period" in {
+    val file = java.io.File.createTempFile("cmd-ops-specs", ".pid")
+    try {
+      val e = intercept[CmdException](output("cmd_timeout_term_new_child", Map("file" -> file.getAbsolutePath)))
+      e.getMessage should include ("killed after timeout 300 milliseconds")
+      val pid = scala.util.Try(new String(java.nio.file.Files.readAllBytes(file.toPath)).trim.toLong)
+        .getOrElse(fail("pid of child started during grace period not written"))
+      val child = java.lang.ProcessHandle.of(pid)
+      try child.map[Boolean](_.isAlive).orElse(false) shouldBe false
+      finally child.ifPresent(c => { c.destroyForcibly(); () })
+    } finally file.delete()
+  }
+
+  it should "kill with SIGKILL at once when grace period is zero" in {
+    val (e, time) = timed(intercept[CmdException](output("cmd_timeout_term_ignored", qe = zeroGraceQuerease)))
+    e.getMessage should include ("killed after timeout 300 milliseconds")
+    time should be < 2000L
   }
 
   it should "fail when input operation fails" in {

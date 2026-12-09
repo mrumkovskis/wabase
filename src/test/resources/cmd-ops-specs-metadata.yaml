@@ -90,6 +90,27 @@ get:   # sh forks sleep - timeout must kill sleep which keeps stdout open
 - cmd {'sh', '-c', 'sleep 10; echo x'} timeout = '300ms'
 
 
+name: cmd_timeout_term_handled
+get:   # SIGTERM handled with exit code 0 - still fails
+- |-
+  cmd {'sh', '-c', 'trap "exit 0" TERM; sleep 10'} timeout = '300ms'
+
+
+name: cmd_timeout_term_ignored
+get:   # SIGTERM ignored (inherited by sleep) - SIGKILL after grace period
+- |-
+  cmd {'sh', '-c', 'trap "" TERM; sleep 10; echo x'} timeout = '300ms'
+
+
+name: cmd_timeout_term_new_child
+fields:
+- file
+get:   # SIGTERM handled without exit, new child started (pid written) - must be killed by SIGKILL too
+- |-
+  cmd {'sh', '-c', 'trap "echo t >&2" TERM; sleep 10; sleep 100 & echo $! > "$0"; wait', :file}
+    timeout = '300ms'
+
+
 name: cmd_failed_input
 get:
 - cmd 'cat' from (cmd {'sh', '-c', 'echo partial; exit 3'})

@@ -13,7 +13,8 @@ directory and `timeout` kills the process. `content_type` sets the content type 
 command. The result is an http entity streamed from stdout of the last command. A non zero exit code or
 timeout of any command fails the result, with the stderr tail in the error message. Timeout, a cancelled
 output stream and output not consumed within the request timeout or `app.strict-entity-timeout` kill the
-commands and their child processes. stderr is buffered in a temp file, its size is not limited. stdin and
+commands and their child processes - with SIGTERM, and SIGKILL after `app.cmd.kill-grace-period` (default
+`2s`); a killed command fails even if it exits with 0. stderr is buffered in a temp file, its size is not limited. stdin and
 stdout are streamed on the new `app.cmd.io-dispatcher`, which uses up to two threads per running pipeline
 (`fixed-pool-size = 256`, threads are created on demand). The error message contains the program name
 and pipeline stage, not the arguments, which are logged at debug level. Documented in `docs/view-actions.md`.

@@ -2,6 +2,7 @@ package org.wabase
 
 import com.typesafe.config.ConfigFactory
 import org.apache.pekko.Done
+import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.http.scaladsl.model.{ContentType, ContentTypes, HttpEntity}
 import org.apache.pekko.stream.ActorAttributes
 import org.apache.pekko.stream.scaladsl.{Keep, Source, StreamConverters}
@@ -24,10 +25,15 @@ import scala.util.control.NonFatal
   * is returned as [[HttpEntityResult]] stream with `content_type` (default `application/octet-stream`).
   * Stream fails if any process exits with non zero code (like shell `pipefail`) or is killed on timeout, error
   * message contains stderr tail of failed process. stderr is written to temp file, stdin and stdout are streamed
-  * on `app.cmd.io-dispatcher`.
+  * on `app.cmd.io-dispatcher`. Processes are killed with SIGTERM and after [[cmdKillGracePeriod]] with SIGKILL.
   */
 trait AppQuereaseCmdOps { this: AppQuerease =>
   import AppQuereaseCmdOps._
+
+  /** Time between SIGTERM and SIGKILL when killing commands, zero - SIGKILL at once.
+    * Configuration key `app.cmd.kill-grace-period`. */
+  protected lazy val cmdKillGracePeriod: FiniteDuration =
+    config.getDuration("app.cmd.kill-grace-period").toNanos.nanos
 
   protected def doCmds(
     op: Action.Cmds,
@@ -52,20 +58,28 @@ trait AppQuereaseCmdOps { this: AppQuerease =>
       catch { case NonFatal(e) => deleteStderrFiles(); throw e }
     // set before processes are killed - stdout read may then fail with "Stream closed" instead of EOF
     val killed = new AtomicBoolean(false)
-    def destroyAll(): Unit = if (processes.exists(_.isAlive)) {
-      killed.set(true)
-      processes.foreach(destroyTree)
+    // per process - signal sent while process was alive, process fails regardless of its exit code
+    // (it may handle SIGTERM and exit with 0)
+    val signaled = processes.map(_ => new AtomicBoolean(false))
+    def destroy(i: Int): Unit = {
+      val p = processes(i)
+      if (p.isAlive) {
+        signaled(i).set(true)
+        killed.set(true)
+        destroyTree(p, cmdKillGracePeriod)
+      }
     }
+    def destroyAll(): Unit = processes.indices.foreach(destroy)
 
     try {
       val first = processes.head
       val last = processes.last
 
-      val timedOut = cmds.zip(processes).map { case (c, p) =>
+      val timedOut = cmds.zip(processes).zipWithIndex.map { case ((c, p), i) =>
         val flag = new AtomicBoolean(false)
         if (c.timeout != null) {
           val t = as.scheduler.scheduleOnce(c.timeout) {
-            if (p.isAlive) { flag.set(true); killed.set(true); destroyTree(p) }
+            if (p.isAlive) { flag.set(true); destroy(i) }
           }
           p.onExit().thenRun(() => t.cancel())
         }
@@ -99,14 +113,16 @@ trait AppQuereaseCmdOps { this: AppQuerease =>
         _      <- stdinDone
         codes  <- exitCodes
       } yield {
-        // exit code decides - process which exited by itself just when timeout fired is not a failure,
-        // killed process exits with non zero code
-        val failed = cmds.indices.filter(i => codes(i) != 0)
+        // killed process fails even if it handled SIGTERM and exited with 0 - its output may be incomplete.
+        // Deliberately also a process which exited by itself with 0 just when it was signaled (isAlive checked).
+        val failed = cmds.indices.filter(i => codes(i) != 0 || signaled(i).get)
         if (failed.nonEmpty) {
           failed.foreach(i => qr.logger.debug(s"Failed command arguments: ${cmds(i).argv.mkString(" ")}"))
           throw new CmdException(failed.map { i =>
             val reason =
-              if (timedOut(i).get) s"killed after timeout ${cmds(i).timeout.toCoarsest}" else s"exit code ${codes(i)}"
+              if (timedOut(i).get) s"killed after timeout ${cmds(i).timeout.toCoarsest}"
+              else if (signaled(i).get) "killed"
+              else s"exit code ${codes(i)}"
             // program name only - arguments may contain secrets
             val stage = if (cmds.size > 1) s" (stage ${i + 1} of ${cmds.size})" else ""
             s"Command '${cmds(i).argv.head}'$stage failed - $reason, stderr: ${stderrTail(stderrFiles(i))}"
@@ -200,14 +216,25 @@ object AppQuereaseCmdOps {
   private val ioDispatcher = ActorAttributes.dispatcher("app.cmd.io-dispatcher")
 
   /** Kills process and its descendants (e.g. commands started by `sh -c`), which would otherwise keep
-    * stdout open. Parent is killed first - killed child would let the parent continue and possibly exit
-    * with code 0. Descendants are collected before that - when parent exits they are reparented and
-    * cannot be found. */
-  private def destroyTree(p: Process): Unit = if (p.isAlive) {
-    val descendants = p.descendants().toArray.toList.map(_.asInstanceOf[ProcessHandle])
-    p.destroyForcibly()
-    descendants.foreach(_.destroyForcibly())
-  }
+    * stdout open. SIGTERM lets processes clean up, those still alive after grace period get SIGKILL (scheduled
+    * task, no-op if all have exited). Parent is signaled first - killed child would let the parent continue.
+    * Descendants are collected before that - when parent exits they are reparented and cannot be found.
+    * Before SIGKILL descendants are collected again - process surviving SIGTERM may have started new ones. */
+  private def destroyTree(p: Process, gracePeriod: FiniteDuration)(implicit as: ActorSystem): Unit =
+    if (p.isAlive) {
+      def withDescendants(handles: List[ProcessHandle]): List[ProcessHandle] =
+        (handles ++ handles.flatMap(_.descendants().toArray.toList.map(_.asInstanceOf[ProcessHandle]))).distinct
+      val tree = withDescendants(List(p.toHandle))
+      if (gracePeriod.length <= 0) tree.foreach(_.destroyForcibly())
+      else {
+        tree.foreach(_.destroy())
+        // not cancelled on exit - onExit of non child process is polled by a thread per process
+        as.scheduler.scheduleOnce(gracePeriod) {
+          withDescendants(tree.filter(_.isAlive)).foreach(_.destroyForcibly())
+        }(as.dispatcher)
+        ()
+      }
+    }
 
   private def stderrTail(f: File): String = {
     val raf = new java.io.RandomAccessFile(f, "r")

@@ -1409,7 +1409,9 @@ output has been read – step or action fails, response streamed to http client 
 is reset). Command which exits without reading all of its input (e.g. `head`) is not an error. When
 output stream is cancelled (e.g. client disconnects), or is not consumed within the request timeout or
 `app.strict-entity-timeout`, commands are killed together with their child processes (e.g. started by
-`sh -c`), as on timeout.
+`sh -c`), as on timeout. Killing sends SIGTERM, so commands can clean up (temp files, locks, own child
+processes), and SIGKILL to those still running after `app.cmd.kill-grace-period` (default `2s`, `0` – SIGKILL
+at once). Killed command fails even if it handles SIGTERM and exits with code 0 – its output may be incomplete.
 
 stderr of each command is buffered in a temp file, deleted after the command has exited, and its last
 8 KB is included in the error message. Its size is not limited – for commands with large diagnostic
