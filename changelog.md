@@ -5,6 +5,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+View actions support a `cmd` operation that runs external commands without a shell. The command is a tresql
+row of program and arguments, e.g. `cmd {'ls', '-l', :dir}`. Commands can be piped with `|>`. `env` sets or
+removes (`null` value) environment variables, given as name, value column pairs. `wd` sets the working
+directory and `timeout` kills the process. `content_type` sets the content type of the pipeline output
+(default `application/octet-stream`). `from <operation>` streams the operation result to stdin of the first
+command. The result is an http entity streamed from stdout of the last command. A non zero exit code or
+timeout of any command fails the result, with the stderr tail in the error message. Timeout, a cancelled
+output stream and output not consumed within the request timeout or `app.strict-entity-timeout` kill the
+commands and their child processes. stderr is buffered in a temp file, its size is not limited. stdin and
+stdout are streamed on the new `app.cmd.io-dispatcher`, which uses up to two threads per running pipeline
+(`fixed-pool-size = 256`, threads are created on demand). The error message contains the program name
+and pipeline stage, not the arguments, which are logged at debug level. Documented in `docs/view-actions.md`.
+Breaking: `cmd` is a keyword at the start of an operation - a tresql query of a table named `cmd` must be
+written with the `[]` prefix, e.g. `[]cmd {name}`.
+
+A step without a variable whose result is an http entity (`http`, `extract entity`, `cmd`) now completes
+after the entity has been read. Before, the entity was discarded in the background and the next step
+started at once, and read failures were ignored. Now a read failure fails the step, an entity that was
+already read fails it too, and an endless stream (e.g. server sent events) blocks it - such entities
+should not be results of steps without a variable. An entity assigned to a variable is read within the
+request timeout, or within `app.strict-entity-timeout` if there is no request or its timeout is infinite.
+Before, the limit was 1 second. `app.strict-entity-timeout` can be `infinite` for these entities (100
+days, `AppQuerease.InfiniteStrictEntityTimeout`). `AppQuerease.strictEntityTimeout` and
+`strictEntityTimeoutFallback` can be overridden.
+
 XLSX export. `Accept: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
 streams a transitional workbook (`XlsxStreamer`): one ZIP entry per worksheet, inline
 strings, Excel date serials (`N1` / `N2`). `application/vnd.ms-excel` stays SpreadsheetML 2003.

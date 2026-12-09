@@ -1,0 +1,6 @@
+path:     /data/cmd_it_json
+response_headers:
+  Content-Type: application/json
+response:
+  a: 1
+  b: x

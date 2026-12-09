@@ -361,6 +361,48 @@ response: {
     "fields": [],
     "filter": []
   },
+  "cmd_it_fail_step": {
+    "name": "cmd_it_fail_step",
+    "key": [],
+    "fields": [],
+    "filter": []
+  },
+  "cmd_it_json": {
+    "name": "cmd_it_json",
+    "key": [],
+    "fields": [],
+    "filter": []
+  },
+  "cmd_it_md_roundtrip": {
+    "name": "cmd_it_md_roundtrip",
+    "key": [],
+    "fields": [],
+    "filter": []
+  },
+  "cmd_it_md_template": {
+    "name": "cmd_it_md_template",
+    "key": [],
+    "fields": [],
+    "filter": []
+  },
+  "cmd_it_slow_named": {
+    "name": "cmd_it_slow_named",
+    "key": [],
+    "fields": [],
+    "filter": []
+  },
+  "cmd_it_template_md": {
+    "name": "cmd_it_template_md",
+    "key": [],
+    "fields": [],
+    "filter": []
+  },
+  "cmd_it_upper": {
+    "name": "cmd_it_upper",
+    "key": [],
+    "fields": [],
+    "filter": []
+  },
   "current_user": {
     "name": "current_user",
     "key": [],

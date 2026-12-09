@@ -1349,12 +1349,17 @@ class OpParser(val viewName: String, tmd: TableMetadata, cl: ClassLoader)
     val Wd = Arg("wd", bracesTresql)
     val Timeout = Arg("timeout", bracesTresql)
     val args = Seq(Env, Wd, Timeout)
-    def cmdOp: MemParser[Cmd] = "cmd\\b".r ~> bracesTresql ~ namedArgs(args) <~ noIllegalArg(args) ^^ {
-      case cmd ~ a => Cmd(cmd, env = a.orNull(Env), wd = a.orNull(Wd), timeout = a.orNull(Timeout))
-    } named "cmd-op"
-    rep1sep(cmdOp, "|>") ~ opt("from\\b".r ~> operation) ^^ {
-      case cmds ~ in => Cmds(cmds, in.orNull)
-    }
+    /** Content type of pipeline output - argument of the whole pipeline, follows the last command */
+    val ContentType = Arg("content_type", bracesTresql)
+    val pipelineArgs = Seq(ContentType)
+    def cmdOp: MemParser[Cmd] =
+      "cmd\\b".r ~> bracesTresql ~ namedArgs(args) <~ noIllegalArg(args, following = pipelineArgs) ^^ {
+        case cmd ~ a => Cmd(cmd, env = a.orNull(Env), wd = a.orNull(Wd), timeout = a.orNull(Timeout))
+      } named "cmd-op"
+    rep1sep(cmdOp, "|>") ~ (namedArgs(pipelineArgs) <~ noIllegalArg(pipelineArgs)) ~
+      opt("from\\b".r ~> operation) ^^ {
+        case cmds ~ a ~ in => Cmds(cmds, in.orNull, a.orNull(ContentType))
+      }
   } named "cmds-op"
   def foreachFoldOp: MemParser[FoldOp] = ("fold" ~ "(") ~> (varName <~ ",") ~ (varName <~ ")") ~ operation ^^ {
     case res ~ el ~ op => FoldOp(res, el, op)
@@ -1485,10 +1490,11 @@ class OpParser(val viewName: String, tmd: TableMetadata, cl: ClassLoader)
     * parsed as following operation, which therefore must be enclosed in parentheses if it starts with `<ident> =`.
     * Consumes no input.
     */
-  private def noIllegalArg(allowed: Seq[Arg[_]]): Parser[Unit] =
+  private def noIllegalArg(allowed: Seq[Arg[_]], following: Seq[Arg[_]] = Nil): Parser[Unit] =
     opt(guard(ident <~ "=")) >> {
-      case Some(n) => err(s"Illegal argument name - $n, allowed arguments - ${allowed.map(_.name).mkString(", ")}")
-      case None => success(())
+      case Some(n) if !following.exists(_.name == n) =>
+        err(s"Illegal argument name - $n, allowed arguments - ${(allowed ++ following).map(_.name).mkString(", ")}")
+      case _ => success(())
     }
   /** Parses operation arguments - named `name = value` or positional.
     * Argument which is neither named nor positional ends arguments, it is left for the following parser,
@@ -1828,7 +1834,7 @@ object AppMetadata extends Loggable {
     case class Conf(param: String, paramType: ConfType = null) extends Op
     case class JsonCodec(encode: Boolean, op: Op) extends Op
     case class Cmd(cmd: Tresql, env: Tresql = null, wd: Tresql = null, timeout: Tresql = null)
-    case class Cmds(pipeline: List[Cmd], in: Op = null) extends Op
+    case class Cmds(pipeline: List[Cmd], in: Op = null, contentType: Tresql = null) extends Op
     /** This operation exists only in parsing stage for if operation */
     case class Else(action: Action) extends BlockOp
     case class Block(action: Action) extends BlockOp
@@ -1912,7 +1918,7 @@ object AppMetadata extends Loggable {
         case i: Invocation => i.args.foldLeft(state)(opTrav(_)(_))
         case ExtractHttpEntity(_, _, o) => opTrav(state)(o)
         case ExtractParts(_, o) => opTrav(state)(o)
-        case Cmds(_, in) => opTrav(state)(in)
+        case Cmds(_, in, _) => opTrav(state)(in)
       }
       state => extractor(state) orElse traverse(state)
     }
@@ -2021,10 +2027,11 @@ object AppMetadata extends Loggable {
             case Invocation(_, _, o, _) => o.foldLeft(state)(opTresqlTrav(_)(_))
             case ExtractHttpEntity(_, _, o) => opTrTr(o)
             case ExtractParts(_, o) => opTrTr(o)
-            case Cmds(pipeline, in) =>
-              pipeline.foldLeft(opTrTr(in)) { (s, c) =>
+            case Cmds(pipeline, in, contentType) =>
+              val s = pipeline.foldLeft(opTrTr(in)) { (s, c) =>
                 Seq(c.cmd, c.env, c.wd, c.timeout).foldLeft(s)((st, t) => us(st, nv(st.value)(t)))
               }
+              us(s, nv(s.value)(contentType))
           }
         }
         opTraverser(opTresqlTrav, stepTresqlTrav) { state => extractor(state) orElse traverse(state) }

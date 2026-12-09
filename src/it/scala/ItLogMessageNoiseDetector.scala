@@ -8,6 +8,8 @@ class ItLogMessageNoiseDetector extends EventEvaluatorBase[ILoggingEvent] {
   private val badStartsWith = Set(
     "[GET /try-recover/try_recover_no_recover]",
     "[POST /data/validation_params_step]",
+    // cmd-ops/04-fail-step command fails on purpose
+    "[GET /data/cmd_it_fail_step]",
   )
   override def evaluate(event: ILoggingEvent): Boolean = {
     val msg = event.getFormattedMessage

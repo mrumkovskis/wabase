@@ -1,0 +1,56 @@
+name: cmd_it_upper
+api: post
+decoder: none
+post:   # request entity streamed to command stdin, stdout streamed as response
+- cmd {'tr', 'a-z', 'A-Z'} content_type = 'text/plain; charset=UTF-8' from extract entity
+
+
+name: cmd_it_json
+api: get
+get:
+- cmd {'printf', '{"a":1,"b":"x"}'} content_type = 'application/json'
+
+
+name: cmd_it_slow_named
+api: get
+get:    # output assigned to variable is decoded by content type, command takes longer than 1 second
+- x = cmd {'sh', '-c', 'sleep 1.5; printf "$0"', '{"a":1}'} content_type = 'application/json'
+- :x.a    # scalar - view without fields filters map keys out
+
+
+name: cmd_it_fail_step
+api: get
+get:    # unnamed step fails action before response is started
+- cmd {'sh', '-c', 'echo oops >&2; exit 3'}
+- 1
+
+
+# Composition with other operations - conversion is minimal awk, tested is the data flow, not the conversion
+# (pandoc or similar tool would be used in real applications)
+name: cmd_it_template_md
+api: get
+get:   # template result streamed to cmd stdin
+- |-
+  cmd {'awk', '{ s = s $0 } END { gsub(/<h1>/, "# ", s); gsub(/<\/(h1|p)>/, "\n", s); gsub(/<[^>]*>/, "", s); n = split(s, b, "\n"); for (i = 1; i <= n; i++) if (b[i] != "") out = out (out == "" ? "" : "\n\n") b[i]; print out }'}
+    content_type = 'text/markdown; charset=UTF-8'
+    from template body = '<html><body><h1>{{header}}</h1><p>{{body}}</p></body></html>'
+      data = {:header header, :body body}
+
+
+name: cmd_it_md_template
+api: get
+get:   # cmd output assigned to variable, used as template data
+- |-
+  html = cmd {'awk', '/^# / { print "<h1>" substr($0, 3) "</h1>"; next } NF { print "<p>" $0 "</p>" }'} from :md
+- template body = '<html><body>{{{html}}}</body></html>' data = {:html html}
+
+
+name: cmd_it_md_roundtrip
+api: get
+get:   # md -> html (cmd) -> html document (template) -> md (cmd)
+- |-
+  html = cmd {'awk', '/^# / { print "<h1>" substr($0, 3) "</h1>"; next } NF { print "<p>" $0 "</p>" }'} from :md
+- |-
+  cmd {'awk', '{ s = s $0 } END { gsub(/<h1>/, "# ", s); gsub(/<\/(h1|p)>/, "\n", s); gsub(/<[^>]*>/, "", s); n = split(s, b, "\n"); for (i = 1; i <= n; i++) if (b[i] != "") out = out (out == "" ? "" : "\n\n") b[i]; print out }'}
+    content_type = 'text/markdown; charset=UTF-8'
+    from template body = '<html><body>{{{html}}}</body></html>' data = {:html html}

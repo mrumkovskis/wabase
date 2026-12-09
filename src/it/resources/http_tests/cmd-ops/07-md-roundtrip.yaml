@@ -1,0 +1,7 @@
+# md -> html (cmd) -> html document (template) -> md (cmd)
+path:     /data/cmd_it_md_roundtrip
+params:
+  md:     "# Title\n\nFirst paragraph\n\nSecond paragraph\n"
+response_headers:
+  Content-Type: text/markdown; charset=UTF-8
+response: "# Title\n\nFirst paragraph\n\nSecond paragraph\n"

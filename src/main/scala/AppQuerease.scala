@@ -3,7 +3,7 @@ package org.wabase
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.http.scaladsl.model.HttpHeader.ParsingResult.{Error, Ok}
 import org.apache.pekko.http.scaladsl.model.headers.ContentDispositionTypes.attachment
-import org.apache.pekko.http.scaladsl.model.headers.{Cookie, HttpCookie, HttpCookiePair, `Content-Disposition`, `Set-Cookie`}
+import org.apache.pekko.http.scaladsl.model.headers.{Cookie, HttpCookie, HttpCookiePair, `Content-Disposition`, `Set-Cookie`, `Timeout-Access`}
 import org.apache.pekko.http.scaladsl.model.{AttributeKey, ContentType, ContentTypes, ErrorInfo, HttpCharsets, HttpEntity, HttpHeader, HttpMethods, HttpRequest, HttpResponse, MediaTypes, Multipart, StatusCodes, UniversalEntity, Uri}
 import org.apache.pekko.http.scaladsl.server.directives.ContentTypeResolver
 import org.apache.pekko.http.scaladsl.server.directives.FileAndResourceDirectives.ResourceFile
@@ -27,7 +27,7 @@ import java.lang.reflect.Parameter
 import java.sql.Connection
 import scala.annotation.tailrec
 import scala.collection.immutable.{ListMap, Seq}
-import scala.concurrent.duration.DurationInt
+import scala.concurrent.duration.{DurationInt, FiniteDuration}
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters._
 import scala.util.{Failure, Try}
@@ -167,7 +167,7 @@ class QuereaseEnvException(envString: String, cause: Exception) extends Exceptio
   * Application can map it to some other status code, for example 409, by adding own exception handler. */
 class NotUniqueException(message: String, cause: Throwable = null) extends RuntimeException(message, cause)
 
-class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with Loggable {
+class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with AppQuereaseCmdOps with Loggable {
 
  private [wabase] val FieldRefRegexp_ = FieldRefRegexp
 
@@ -1254,7 +1254,7 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
         }
         case r: TresqlSingleRowResult => source(r.map(_.toMap), vd)
         case HttpEntityResult(ent, dec) =>
-          decodeHttpEntity(ent, null, true, dec)(qr.as).flatMap(source(_, vd))(qr.ec)
+          decodeHttpEntity(ent, null, true, dec)(qr).flatMap(source(_, vd))(qr.ec)
         case fr: FileResult => source(HttpEntityResult(fileHttpEntity(fr)
           .getOrElse(sys.error(s"Cannot find file data: ${fr.fileInfo}")), null), vd)
         case HttpResult(resp, _) => source(HttpEntityResult(resp.entity, null), vd)
@@ -1867,13 +1867,14 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
       case ms: Action.MsgSend => doMsgSend(ms, scope, context)
       case mms: Action.MsgMultiSend => doMsgMultiSend(mms, scope, context)
       case ma: Action.MsgAdmin => doMsgAdmin(ma, scope, context)
+      case c: Action.Cmds => doCmds(c, scope, context)
       case VariableTransforms(vts) =>
         Future.successful(doVarsTransforms(vts, scope.toBindeableMap(env)))
       case _: Action.Else => sys.error(s"Integrity error. Else operation cannot be here, must be coalesced into if operation")
     }
   }
 
-  private def doActionOpAndRender(
+  private[wabase] def doActionOpAndRender(
     contentType: ContentType,
     op: Action.Op,
     scope: Scope,
@@ -2054,17 +2055,35 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
     }
   }
 
+  /** Fallback for [[strictEntityTimeout]] when there is no request or its timeout is infinite.
+    * Configuration key `app.strict-entity-timeout`, as for request entity in `WabaseService.strictEntityTimeout`. */
+  protected lazy val strictEntityTimeoutFallback: FiniteDuration =
+    config.getString("app.strict-entity-timeout").trim.toLowerCase match {
+      // default is pekko.http.server.idle-timeout which can be infinite, entity timeout must be finite
+      case "infinite" | "inf" | "off" => AppQuerease.InfiniteStrictEntityTimeout
+      case _ => FiniteDuration(config.getDuration("app.strict-entity-timeout").toNanos,
+        java.util.concurrent.TimeUnit.NANOSECONDS)
+    }
+
+  /** Timeout for making result entity strict (e.g. `http`, `cmd` output assigned to variable) - current request
+    * timeout from `Timeout-Access` header if it is finite, otherwise [[strictEntityTimeoutFallback]]. */
+  protected def strictEntityTimeout(req: HttpRequest): FiniteDuration =
+    Option(req).flatMap(_.header[`Timeout-Access`]).map(_.timeoutAccess.timeout).collect {
+      case fd: FiniteDuration => fd
+    }.getOrElse(strictEntityTimeoutFallback)
+
   private def decodeHttpEntity(
     ent: HttpEntity,
     viewName: String,
     isCollection: Boolean,
     decoder: RequestDecoders.RequestDecoder,
-  )(implicit as: ActorSystem) = {
-    import scala.concurrent.duration._
-    implicit val ec = as.dispatcher
+  )(implicit qr: QuereaseResources) = {
+    import qr.as
+    implicit val ec: ExecutionContext = as.dispatcher
 
     if (decoder != null) Future.successful(decoder(viewName)(ent))
-    else ent.toStrict(1.second).map { se =>
+    // pekko max-to-strict-bytes size limit applies
+    else ent.toStrict(strictEntityTimeout(qr.httpReq)).map { se =>
       if (ent.contentType == ContentTypes.`application/json`)
         if (viewName == null) CborOrJsonAnyValueDecoder.decode(se.data)
         else if (isCollection) cborOrJsonDecoder.decodeToSeqOfMaps(se.data, viewName)(viewNameToMapZero)
@@ -2179,18 +2198,23 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
       case TresqlResult(tr) => tr.close()
       case TresqlSingleRowResult(sr) => sr.close()
       case IteratorResult(ir) => consumeResult(ir)
-      case it: Iterator[_] => while(it.hasNext) consumeResult(it.next())
+      // wait for nested results (e.g. entities) as well
+      case it: Iterator[_] => Future.sequence(it.map(consumeResult).toList)
       case SourceResult(src, _) => src.mapAsync(1)(consumeResult).runWith(Sink.ignore)
       case mr: MessagingResult => runMessaging(mr, Sink.ignore)
       case AnyResult(ar) => consumeResult(ar)
       case ResponseResult(_, ResultValue(r), _, _) => consumeResult(r)
-      case ent: HttpEntity => ent.discardBytes()
+      // wait until entity is drained so that its producer (http connection, cmd process) is done before next step
+      // and its failure (e.g. cmd exit code) fails the step
+      case ent: HttpEntity => ent.discardBytes().future
       case HttpResult(res, _) => consumeResult(res.entity)
       case HttpEntityResult(ent, _) => consumeResult(ent)
       case CompatibleResult(res, _, _) => consumeResult(res)
       case DbResult(res, cl) => consumeResult(res)
         .andThen { case r => cl(r.failed.toOption) }
-      case RequestPartResult(res, _) => res.runForeach(_.entity.discardBytes())
+      // part entities must be drained as parts arrive, wait for all of them
+      case RequestPartResult(res, _) =>
+        res.map(_.entity.discardBytes().future).runWith(Sink.seq).flatMap(Future.sequence(_))
       case QuereaseResultWithCleanup(res, cl) => consumeResult(res)
         .andThen { case r => cl(r.failed.toOption) }
       case x => x
@@ -2276,6 +2300,9 @@ object DefaultAppQuerease extends AppQuerease
 object DefaultAppQuereaseIo extends AppQuereaseIo[Dto](DefaultAppQuerease)
 
 object AppQuerease {
+  /** Used for infinite `app.strict-entity-timeout` - practically no timeout, within pekko scheduler limits */
+  val InfiniteStrictEntityTimeout: FiniteDuration = FiniteDuration(100, java.util.concurrent.TimeUnit.DAYS)
+
   /** Matched view API path (without key) for the current request; used for redirects/Location. */
   val ViewApiPathAttribute: AttributeKey[Uri.Path] = AttributeKey[Uri.Path]("wabase-view-api-path")
   /** Request URI as received (before key-from-query is moved into the path); used for relative Location. */

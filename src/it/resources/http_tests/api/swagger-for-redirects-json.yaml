@@ -276,6 +276,146 @@ response: {
         }
       }
     },
+    "/data/cmd_it_fail_step" : {
+      "get" : {
+        "summary" : "Get 'cmd_it_fail_step'",
+        "description" : "",
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          },
+          "400" : {
+            "description" : "Bad Request"
+          },
+          "404" : {
+            "description" : "Not Found"
+          },
+          "503" : {
+            "description" : "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/data/cmd_it_json" : {
+      "get" : {
+        "summary" : "Get 'cmd_it_json'",
+        "description" : "",
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          },
+          "400" : {
+            "description" : "Bad Request"
+          },
+          "404" : {
+            "description" : "Not Found"
+          },
+          "503" : {
+            "description" : "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/data/cmd_it_md_roundtrip" : {
+      "get" : {
+        "summary" : "Get 'cmd_it_md_roundtrip'",
+        "description" : "",
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          },
+          "400" : {
+            "description" : "Bad Request"
+          },
+          "404" : {
+            "description" : "Not Found"
+          },
+          "503" : {
+            "description" : "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/data/cmd_it_md_template" : {
+      "get" : {
+        "summary" : "Get 'cmd_it_md_template'",
+        "description" : "",
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          },
+          "400" : {
+            "description" : "Bad Request"
+          },
+          "404" : {
+            "description" : "Not Found"
+          },
+          "503" : {
+            "description" : "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/data/cmd_it_slow_named" : {
+      "get" : {
+        "summary" : "Get 'cmd_it_slow_named'",
+        "description" : "",
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          },
+          "400" : {
+            "description" : "Bad Request"
+          },
+          "404" : {
+            "description" : "Not Found"
+          },
+          "503" : {
+            "description" : "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/data/cmd_it_template_md" : {
+      "get" : {
+        "summary" : "Get 'cmd_it_template_md'",
+        "description" : "",
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          },
+          "400" : {
+            "description" : "Bad Request"
+          },
+          "404" : {
+            "description" : "Not Found"
+          },
+          "503" : {
+            "description" : "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/data/cmd_it_upper" : {
+      "post" : {
+        "summary" : "Post 'cmd_it_upper'",
+        "description" : "",
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          },
+          "201" : {
+            "description" : "Created"
+          },
+          "400" : {
+            "description" : "Bad Request"
+          },
+          "503" : {
+            "description" : "Service Unavailable"
+          }
+        }
+      }
+    },
     "/data/email_batch_test" : {
       "post" : {
         "summary" : "Insert 'email_batch_test'",

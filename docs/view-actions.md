@@ -34,6 +34,7 @@
   - [uri](#uri)
   - [http](#http)
   - [Http request processing (headers, cookie, entity, parts)](#http-request-processing-headers-cookie-entity-parts)
+  - [cmd](#cmd)
   - [db use, transaction, commit, rollback](#db-use-transaction-commit-rollback)
   - [msg read](#msg-read)
   - [msg send](#msg-send)
@@ -574,7 +575,7 @@ email ({ 'c@c.c' 'to' }) (template body='Subject') (template body='Content')
 ### Named arguments
 
 Operations [to file](#save-file), [template](#template-processing), [email](#email),
-[http](#http), [msg read](#msg-read) and [msg send](#msg-send) accept arguments by name:
+[http](#http), [msg read](#msg-read), [msg send](#msg-send) and [cmd](#cmd) accept arguments by name:
 
 ```
 <operation> [<positional argument> …] [<argument name> = <argument value> …]
@@ -1354,6 +1355,81 @@ extract parts [main]
 result = extract parts
 extract parts [main] from (http get '/parts_test1')
 result = extract parts from (file {:data_file.id, :data_file.sha_256})
+```
+
+### cmd
+
+Runs external command or pipeline of commands. Commands are executed directly, without shell.
+
+`cmd` is a keyword – tresql query of table named `cmd` must be written with `[]` prefix – `[]cmd {name}`.
+
+```
+cmd <command> [env = <env tresql>] [wd = <working directory>] [timeout = <duration>]
+  [|> cmd <command> [env = …] [wd = …] [timeout = …] …]
+  [content_type = <content type>]
+  [from <expression>]
+```
+
+Arguments are tresql expressions, see [named arguments](#named-arguments):
+
+- `command` – program and its arguments, one value per column (`{'ls', '-l', :dir}`), or a single
+  value – program without arguments (`'ls'`). Values are passed to the program as they are, they
+  are not interpreted by shell, so bind variables cannot inject commands. Shell must be called
+  explicitly – `{'sh', '-c', 'ls | wc -l'}`.
+- `env` – environment variables as name, value pairs in columns –
+  `{'NAME_1', :value_1, 'NAME_2', 'value_2'}`, or a bound map. Variables are added to the server
+  process environment. Variable with `null` value is removed. Odd number of columns is an error –
+  for a literal query at parse time, otherwise when the command is run.
+- `wd` – working directory, by default the server process working directory.
+- `timeout` – process is killed after this time – duration string (`'10s'`, `'5 minutes'`) or number
+  of milliseconds.
+- `|>` – stdout of the command is piped to stdin of the next command (OS pipe).
+- `content_type` – content type of the pipeline output, default `application/octet-stream`.
+  It is an argument of the whole pipeline and follows the last command.
+- `from <expression>` – result of the expression is written to stdin of the first command, rendered
+  as for [http](#http) body or [to file](#save-file) – data as json, file, http and string results
+  as they are. Without `from` stdin is closed.
+
+All arguments are evaluated before any process is started. Result is http entity – stdout of the last
+command streamed with `content_type`, same as [extract entity](#extract-entity) result:
+
+- returned by action – streamed as http response.
+- assigned to a variable – read into memory and decoded – `application/json` to data, other content
+  types to string. Reading must complete within the request timeout or, if there is no request or its
+  timeout is infinite, within `app.strict-entity-timeout`.
+- step without variable – output is read and discarded, the next step starts after the commands
+  have exited.
+- used by other operation – e.g. [to file](#save-file), [http](#http) body, [from json](#from-json),
+  `cmd … from`.
+
+Commands fail when any of them exits with non zero code or is killed on timeout (like shell
+`pipefail`). Error message contains program name – not its arguments, which may contain secrets –,
+pipeline stage and stderr tail (8 KB) of failed command, arguments are logged at debug level. Failure is reported when
+output has been read – step or action fails, response streamed to http client is aborted (connection
+is reset). Command which exits without reading all of its input (e.g. `head`) is not an error. When
+output stream is cancelled (e.g. client disconnects), or is not consumed within the request timeout or
+`app.strict-entity-timeout`, commands are killed together with their child processes (e.g. started by
+`sh -c`), as on timeout.
+
+stderr of each command is buffered in a temp file, deleted after the command has exited, and its last
+8 KB is included in the error message. Its size is not limited – for commands with large diagnostic
+output use the tool's quiet option or redirect stderr explicitly, e.g. `{'sh', '-c', 'tool … 2>/dev/null'}`.
+
+stdin and stdout are streamed on `app.cmd.io-dispatcher`, each running command pipeline uses up to two
+of its threads, see `reference.conf`.
+
+Examples:
+
+```
+cmd 'date'
+cmd {'ls', '-l', :dir} content_type = 'text/plain; charset=UTF-8'
+cmd {'sort', '-u'} |> cmd {'head', '-n', '10'} from :lines
+cmd {'tr', 'a-z', 'A-Z'} from extract entity                         # request entity to response
+cmd {'gzip'} content_type = 'application/gzip' from file {:id, :sha_256}
+cmd {'convert', '-', 'png:-'} wd = '/tmp' timeout = '30s' content_type = 'image/png' from extract entity
+cmd {'sh', '-c', 'echo $GREETING $0', :name} env = {'GREETING', 'Hello', 'HOME', null}
+data = cmd {'jq', '.items'} content_type = 'application/json' from http get /items
+to file (cmd {'pg_dump', :db} timeout = '10 minutes') 'dump.sql' 'application/sql'   # braces - arguments follow
 ```
 
 ### db use, transaction, commit, rollback

@@ -1,0 +1,8 @@
+# template result piped to cmd, see views/cmd-ops.yaml
+path:     /data/cmd_it_template_md
+params:
+  header: Title
+  body:   Some text
+response_headers:
+  Content-Type: text/markdown; charset=UTF-8
+response: "# Title\n\nSome text\n"

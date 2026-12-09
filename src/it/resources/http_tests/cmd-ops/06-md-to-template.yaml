@@ -1,0 +1,5 @@
+# cmd output used as template data
+path:     /data/cmd_it_md_template
+params:
+  md:     "# Title\n\nSome text\n"
+response: "<html><body><h1>Title</h1>\n<p>Some text</p>\n</body></html>"

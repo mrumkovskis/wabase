@@ -59,6 +59,8 @@ class TestAppLogMessageNoiseDetector extends EventEvaluatorBase[ILoggingEvent] {
     "Kafka provider 'main': message skipped. Failed to decode message value at ",
     // BufferedAuditSpecs completes reader source intentionally
     "Audit message reader of topic 'audit-completes', group 'audit' completed",
+    // CmdOpsSpecs does not consume cmd output intentionally
+    "cmd output not consumed within 3 seconds, killing 'sh'",
   )
   /** (starts with, contains) pairs, for messages too general to be hidden by start alone */
   private val badStartsWithContaining = Seq(

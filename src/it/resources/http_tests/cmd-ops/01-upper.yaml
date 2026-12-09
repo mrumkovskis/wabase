@@ -1,0 +1,6 @@
+path:     /data/cmd_it_upper
+method:   POST
+request:  hello world
+response_headers:
+  Content-Type: text/plain; charset=UTF-8
+response: HELLO WORLD

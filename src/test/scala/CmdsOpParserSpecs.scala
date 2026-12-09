@@ -68,9 +68,30 @@ class CmdsOpParserSpecs extends FlatSpec with Matchers {
       .getMessage should include ("cmd env must have even number of columns")
   }
 
+  it should "parse content type of pipeline output" in {
+    val c = cmds("cmd 'jq' |> cmd 'sort' timeout = 10 content_type = 'application/json' from :data")
+    c.pipeline.size shouldBe 2
+    n(c.pipeline(1).timeout) shouldBe n("10")
+    n(c.contentType) shouldBe n("'application/json'")
+    c.in shouldBe Tresql(":data")
+    n(cmds("cmd 'cat' content_type = :ct").contentType) shouldBe n(":ct")
+    cmds("cmd 'cat'").contentType shouldBe null
+  }
+
+  it should "reject content type before the last command or parameters after it" in {
+    intercept[RuntimeException](op("cmd 'a' content_type = 'text/plain' |> cmd 'b'"))
+    intercept[RuntimeException](op("cmd 'a' content_type = 'text/plain' wd = '/tmp'"))
+      .getMessage should include ("Illegal argument name - wd, allowed arguments - content_type")
+  }
+
+  it should "leave table named cmd to tresql with [] prefix" in {
+    op("[]cmd {name}") shouldBe a[Tresql]
+    op("cmd {name}") shouldBe a[Cmds]
+  }
+
   it should "report illegal and duplicate parameters" in {
     intercept[RuntimeException](op("cmd 'ls' tmout = 1"))
-      .getMessage should include ("Illegal argument name - tmout, allowed arguments - env, wd, timeout")
+      .getMessage should include ("Illegal argument name - tmout, allowed arguments - env, wd, timeout, content_type")
     intercept[RuntimeException](op("cmd 'ls' wd = '/a' wd = '/b'"))
       .getMessage should include ("Duplicate parameters (wd)")
   }
@@ -95,15 +116,15 @@ class CmdsOpParserSpecs extends FlatSpec with Matchers {
       stepTresqlTraverser(opTrav, stepTrav)(_ => PartialFunction.empty)
     val state = State[List[String]]("get", "cmd_test", Map(),
       tresqlExtractor = res => t => res :+ n(t), viewExtractor = res => _ => res, processed = Set(), value = Nil)
-    opTrav(state)(op("cmd 'a' env = {'A', 1} wd = '/tmp' |> cmd 'b' timeout = 10 from :data")).value shouldBe
-      List(":data", "'a'", "null{'A',1}", "'/tmp'", "'b'", "10")
+    opTrav(state)(op("cmd 'a' env = {'A', 1} wd = '/tmp' |> cmd 'b' timeout = 10 content_type = 'text/plain' from :data"))
+      .value shouldBe List(":data", "'a'", "null{'A',1}", "'/tmp'", "'b'", "10", "'text/plain'")
   }
 
   it should "be serializable to action cache" in {
     import CacheIo._
     val action = Action(List(
       Evaluation(None, Nil, op("cmd 'ls' env = {'A', :a} wd = '/tmp' timeout = 10")),
-      Evaluation(Some("r"), Nil, op("cmd 'sort' |> cmd 'wc -l' from :data")),
+      Evaluation(Some("r"), Nil, op("cmd 'sort' |> cmd 'wc -l' content_type = 'text/plain' from :data")),
     ).map(_ -> "src"))
     Cbor.decode(Cbor.encode(action).toByteArray).to[Action].value shouldBe action
   }

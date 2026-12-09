@@ -1,0 +1,108 @@
+table: cmd_ops_dummy
+columns:
+- id
+- value
+
+
+name: cmd_echo
+fields:
+- name
+get:
+- cmd {'echo', 'hello', :name}
+
+
+name: cmd_pipeline
+get:
+- cmd {'printf', 'c\nb\na\n'} |> cmd 'sort' |> cmd {'head', '-n', '2'}
+
+
+name: cmd_from
+fields:
+- text
+get:
+- cmd 'cat' from :text
+
+
+name: cmd_from_head
+fields:
+- text
+get:
+- cmd {'head', '-c', '3'} from :text
+
+
+name: cmd_env_wd
+fields:
+- a
+get:
+- cmd {'sh', '-c', 'echo $A $B ${HOME-unset}; pwd'} env = {'A', :a, 'B', 'x', 'HOME', null} wd = '/'
+
+
+name: cmd_fail
+get:
+- cmd {'sh', '-c', 'echo partial; echo oops >&2; exit 3'}
+
+
+name: cmd_timeout
+get:
+- cmd {'sleep', '10'} timeout = '200ms'
+
+
+name: cmd_unnamed_step_fail
+get:
+- cmd 'false'
+- 1
+
+
+name: cmd_unnamed_step_order
+fields:
+- file
+get:
+- cmd {'sh', '-c', 'sleep 0.3; echo done > "$0"', :file}
+- cmd {'cat', :file}
+
+
+name: cmd_named_json
+get:
+- x = cmd {'sh', '-c', 'sleep 1.5; printf "$0"', '{"a":1}'} content_type = 'application/json'
+- :x.a
+
+
+name: cmd_named_text
+get:
+- x = cmd {'echo', 'hi'}
+- :x
+
+
+name: cmd_content_type
+get:
+- cmd {'echo', 'a,b'} content_type = 'text/csv'
+
+
+
+name: cmd_large_stderr
+get:
+- |-
+  cmd {'sh', '-c', 'head -c 2000000 /dev/zero | tr "\0" e >&2; echo ok; exit 3'}
+
+
+name: cmd_timeout_descendants
+get:   # sh forks sleep - timeout must kill sleep which keeps stdout open
+- cmd {'sh', '-c', 'sleep 10; echo x'} timeout = '300ms'
+
+
+name: cmd_failed_input
+get:
+- cmd 'cat' from (cmd {'sh', '-c', 'echo partial; exit 3'})
+
+
+name: cmd_unconsumed
+fields:
+- file
+get:   # writes pid, sleeps in descendant
+- cmd {'sh', '-c', 'echo $$ > "$0"; sleep 30; echo x', :file}
+
+
+name: cmd_pipeline_stage_fail
+get:   # stderr of 2-byte utf-8 characters and newline - tail starts in the middle of a character
+- |-
+  cmd 'true' |> cmd {'awk', 'BEGIN { for (i = 0; i < 10000; i++) printf "\304\201" > "/dev/stderr"; print "" > "/dev/stderr"; exit 4 }'}
