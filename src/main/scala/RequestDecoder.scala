@@ -250,13 +250,22 @@ class CborOrJsonAnyValueDecoder(borerConfig: Config) {
         if      (r.hasTag(Tag.PositiveBigNum))   r[JBigInteger]
         else if (r.hasTag(Tag.NegativeBigNum))   r[JBigInteger]
         else if (r.hasTag(Tag.DecimalFraction))  r[JBigDecimal]
-        else if (r.hasTag(Tag.DateTimeString))   r[LocalDateTime]
+        else if (r.hasTag(Tag.DateTimeString)) {
+          r.readTag()
+          BorerDatetimeDecoders.readDateTimeString(r.readString())
+        }
+        else if (r.hasTag(BorerDatetimeEncoders.TimeStringTag)) {
+          r.readTag()
+          BorerDatetimeDecoders.readTimeString(r.readString())
+        }
+        else if (r.hasTag(BorerDatetimeEncoders.DateTag)) r[LocalDate]
+        else if (r.hasTag(BorerDatetimeEncoders.ExtendedTimeTag)) {
+          r.readTag()
+          BorerDatetimeDecoders.readExtendedAny(r)
+        }
         else if (r.hasTag(Tag.EpochDateTime)) {
           r.readTag()
-          r.dataItem() match {
-            case DI.Int | DI.Long   => r[LocalDate]
-            case _                  => r[LocalDateTime]
-          }
+          BorerDatetimeDecoders.readEpochInstant(r)
         }
         else if (r.hasTag(BorerDatetimeEncoders.TimeTag)) r[LocalTime]
         else r[String]

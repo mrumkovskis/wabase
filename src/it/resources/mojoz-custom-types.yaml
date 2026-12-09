@@ -1,0 +1,29 @@
+type: sql_date
+scala name: java.sql.Date
+json name: string
+yaml:
+- sql_date
+
+type: sql_time
+scala name: java.sql.Time
+json name: string
+yaml:
+- sql_time
+
+type: sql_timestamp
+scala name: java.sql.Timestamp
+json name: string
+yaml:
+- sql_timestamp
+
+type: instant
+scala name: java.time.Instant
+json name: string
+yaml:
+- instant
+
+type: zonedDateTime
+scala name: java.time.ZonedDateTime
+json name: string
+yaml:
+- zonedDateTime

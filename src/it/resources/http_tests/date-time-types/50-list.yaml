@@ -1,0 +1,122 @@
+path: /data/date_time_types_scala
+headers:
+  Accept: application/json
+response_headers:
+  Content-Type: application/json
+response:
+- id:                         1
+  on_date_local_date:         "2024-03-15"
+  on_date_sql_date:           "2024-03-15"
+  at_time_local_time:         "10:15:30"
+  at_time_offset_time:        "10:15:30+03:00"
+  at_time_sql_time:           "10:15:30"
+  date_time_local_date:       "2024-03-15"
+  date_time_local_time:       "10:15:30"
+  date_time_local_date_time:  "2024-03-15 10:15:30"
+  date_time_offset_date_time: "2024-03-15T10:15:30+02:00"
+  date_time_offset_time:      "10:15:30+02:00"
+  date_time_instant:          "2024-03-15T08:15:30Z"
+  date_time_zoned:            "2024-03-15T10:15:30+02:00[Europe/Riga]"
+  date_time_sql_date:         "2024-03-15"
+  date_time_sql_time:         "10:15:30"
+  date_time_sql_timestamp:    "2024-03-15 10:15:30"
+  tstz_local_date:            "2024-03-15"
+  tstz_local_time:            "10:15:30"
+  tstz_local_date_time:       "2024-03-15 10:15:30"
+  tstz_offset_date_time:      "2024-03-15T10:15:30+02:00"
+  tstz_offset_time:           "10:15:30+02:00"
+  tstz_instant:               "2024-03-15T08:15:30Z"
+  tstz_zoned:                 "2024-03-15T10:15:30+02:00"
+  tstz_sql_date:              "2024-03-15"
+  tstz_sql_time:              "10:15:30"
+  tstz_sql_timestamp:         "2024-03-15 10:15:30"
+  timetz_local_time:          "10:15:30"
+  timetz_offset_time:         "10:15:30+02:00"
+  timetz_sql_time:            "10:15:30"
+- id:                         2
+  on_date_local_date:         "2024-10-12"
+  on_date_sql_date:           "2024-10-12"
+  at_time_local_time:         "10:42:00"
+  at_time_offset_time:        "10:42:00+03:00"
+  at_time_sql_time:           "10:42:00"
+  date_time_local_date:       "2024-10-12"
+  date_time_local_time:       "06:11:08"
+  date_time_local_date_time:  "2024-10-12 06:11:08.382568"
+  date_time_offset_date_time: "2024-10-12T06:11:08.382568+03:00"
+  date_time_offset_time:      "06:11:08.382568+03:00"
+  date_time_instant:          "2024-10-12T03:11:08.382568Z"
+  date_time_zoned:            "2024-10-12T06:11:08.382568+03:00[Europe/Riga]"
+  date_time_sql_date:         "2024-10-12"
+  date_time_sql_time:         "06:11:08"
+  date_time_sql_timestamp:    "2024-10-12 06:11:08.382568"
+  tstz_local_date:            "2024-10-12"
+  tstz_local_time:            "02:11:08"
+  tstz_local_date_time:       "2024-10-12 02:11:08.382568"
+  tstz_offset_date_time:      "2024-10-12T06:11:08.382568+07:00"
+  tstz_offset_time:           "06:11:08.382568+07:00"
+  tstz_instant:               "2024-10-11T23:11:08.382568Z"
+  tstz_zoned:                 "2024-10-12T06:11:08.382568+07:00"
+  tstz_sql_date:              "2024-10-12"
+  tstz_sql_time:              "02:11:08"
+  tstz_sql_timestamp:         "2024-10-12 02:11:08.382568"
+  timetz_local_time:          "10:42:00"
+  timetz_offset_time:         "10:42:00+02:00"
+  timetz_sql_time:            "10:42:00"
+- id:                         3
+  on_date_local_date:         "2024-12-31"
+  on_date_sql_date:           "2024-12-31"
+  at_time_local_time:         "23:59:59"
+  at_time_offset_time:        "23:59:59+03:00"
+  at_time_sql_time:           "23:59:59"
+  date_time_local_date:       "2024-12-31"
+  date_time_local_time:       "23:59:59"
+  date_time_local_date_time:  "2024-12-31 23:59:59.123"
+  date_time_offset_date_time: "2024-12-31T23:59:59.123+02:00"
+  date_time_offset_time:      "23:59:59.123+02:00"
+  date_time_instant:          "2024-12-31T21:59:59.123Z"
+  date_time_zoned:            "2024-12-31T23:59:59.123+02:00[Europe/Riga]"
+  date_time_sql_date:         "2024-12-31"
+  date_time_sql_time:         "23:59:59"
+  date_time_sql_timestamp:    "2024-12-31 23:59:59.123"
+  tstz_local_date:            "2024-03-16"
+  tstz_local_time:            "01:59:59"
+  tstz_local_date_time:       "2024-03-16 01:59:59.123"
+  tstz_offset_date_time:      "2024-03-15T23:59:59.123Z"
+  tstz_offset_time:           "23:59:59.123Z"
+  tstz_instant:               "2024-03-15T23:59:59.123Z"
+  tstz_zoned:                 "2024-03-15T23:59:59.123Z"
+  tstz_sql_date:              "2024-03-16"
+  tstz_sql_time:              "01:59:59"
+  tstz_sql_timestamp:         "2024-03-16 01:59:59.123"
+  timetz_local_time:          "23:59:59"
+  timetz_offset_time:         "23:59:59-05:30"
+  timetz_sql_time:            "23:59:59"
+- id:                         4
+  on_date_local_date:         null
+  on_date_sql_date:           null
+  at_time_local_time:         null
+  at_time_offset_time:        null
+  at_time_sql_time:           null
+  date_time_local_date:       null
+  date_time_local_time:       null
+  date_time_local_date_time:  null
+  date_time_offset_date_time: null
+  date_time_offset_time:      null
+  date_time_instant:          null
+  date_time_zoned:            null
+  date_time_sql_date:         null
+  date_time_sql_time:         null
+  date_time_sql_timestamp:    null
+  tstz_local_date:            null
+  tstz_local_time:            null
+  tstz_local_date_time:       null
+  tstz_offset_date_time:      null
+  tstz_offset_time:           null
+  tstz_instant:               null
+  tstz_zoned:                 null
+  tstz_sql_date:              null
+  tstz_sql_time:              null
+  tstz_sql_timestamp:         null
+  timetz_local_time:          null
+  timetz_offset_time:         null
+  timetz_sql_time:            null

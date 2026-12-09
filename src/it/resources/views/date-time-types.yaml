@@ -1,0 +1,80 @@
+# Same date_time_types rows, projected onto every supported java.time and java.sql date-time scala type.
+# data.timezone is Europe/Riga, so a zone-less timestamp is +02 in winter and +03 in summer.
+name:   date_time_types_scala
+table:  date_time_types
+api:    get, list
+key:    id
+fields:
+- id
+- on_date_local_date          date           = on_date
+- on_date_sql_date            sql_date       = on_date
+- at_time_local_time          time           = at_time
+- at_time_offset_time         timetz         = at_time
+- at_time_sql_time            sql_time       = at_time
+- date_time_local_date        date           = date_time
+- date_time_local_time        time           = date_time
+- date_time_local_date_time   dateTime       = date_time
+- date_time_offset_date_time  timestamptz    = date_time
+- date_time_offset_time       timetz         = date_time
+- date_time_instant           instant        = date_time
+- date_time_zoned             zonedDateTime  = date_time
+- date_time_sql_date          sql_date       = date_time
+- date_time_sql_time          sql_time       = date_time
+- date_time_sql_timestamp     sql_timestamp  = date_time
+- tstz_local_date             date           = timestamptz
+- tstz_local_time             time           = timestamptz
+- tstz_local_date_time        dateTime       = timestamptz
+- tstz_offset_date_time       timestamptz    = timestamptz
+- tstz_offset_time            timetz         = timestamptz
+- tstz_instant                instant        = timestamptz
+- tstz_zoned                  zonedDateTime  = timestamptz
+- tstz_sql_date               sql_date       = timestamptz
+- tstz_sql_time               sql_time       = timestamptz
+- tstz_sql_timestamp          sql_timestamp  = timestamptz
+- timetz_local_time           time           = timetz
+- timetz_offset_time          timetz         = timetz
+- timetz_sql_time             sql_time       = timetz
+order:
+- id
+swagger:
+  paths = : {}
+
+name:   date_time_types_scala_pg
+db:     wabase_pg
+table:  date_time_types
+api:    get, list
+key:    id
+fields:
+- id
+- on_date_local_date          date           = on_date
+- on_date_sql_date            sql_date       = on_date
+- at_time_local_time          time           = at_time
+- at_time_offset_time         timetz         = at_time
+- at_time_sql_time            sql_time       = at_time
+- date_time_local_date        date           = date_time
+- date_time_local_time        time           = date_time
+- date_time_local_date_time   dateTime       = date_time
+- date_time_offset_date_time  timestamptz    = date_time
+- date_time_offset_time       timetz         = date_time
+- date_time_instant           instant        = date_time
+- date_time_zoned             zonedDateTime  = date_time
+- date_time_sql_date          sql_date       = date_time
+- date_time_sql_time          sql_time       = date_time
+- date_time_sql_timestamp     sql_timestamp  = date_time
+- tstz_local_date             date           = timestamptz
+- tstz_local_time             time           = timestamptz
+- tstz_local_date_time        dateTime       = timestamptz
+- tstz_offset_date_time       timestamptz    = timestamptz
+- tstz_offset_time            timetz         = timestamptz
+- tstz_instant                instant        = timestamptz
+- tstz_zoned                  zonedDateTime  = timestamptz
+- tstz_sql_date               sql_date       = timestamptz
+- tstz_sql_time               sql_time       = timestamptz
+- tstz_sql_timestamp          sql_timestamp  = timestamptz
+- timetz_local_time           time           = timetz
+- timetz_offset_time          timetz         = timetz
+- timetz_sql_time             sql_time       = timetz
+order:
+- id
+swagger:
+  paths = : {}

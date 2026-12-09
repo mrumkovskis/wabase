@@ -13,7 +13,7 @@ import java.math.{BigDecimal => JBigDecimal, BigInteger => JBigInteger}
 import java.nio.{ByteBuffer, CharBuffer}
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets.UTF_8
-import java.time.{Instant, LocalDate, LocalDateTime, LocalTime, OffsetDateTime, OffsetTime, ZonedDateTime}
+import java.time.{Instant, LocalDate, LocalDateTime, LocalTime, OffsetDateTime, OffsetTime, ZoneId, ZoneOffset, ZonedDateTime}
 import ResultEncoder._
 import com.typesafe.scalalogging.Logger
 
@@ -214,60 +214,92 @@ import io.bullet.borer._
 import io.bullet.borer.compat.pekko.ByteStringByteAccess
 import java.sql
 object BorerDatetimeEncoders {
+  val DateTag = Tag.Other(100) // RFC 8943 tag 100: days since 1970-01-01
   implicit val javaSqlTimestampEncoder: Encoder[Timestamp] = Encoder { (w, value) =>
-    if (w.writingCbor) {
-      val seconds = value.getTime.toDouble / 1000 // TODO nanos?
-      w writeTag    Tag.EpochDateTime
-      w writeDouble seconds
-    } else {
-      w writeString Format.convertToString(value)
-    }
+    if (w.writingCbor) w ~ value.toLocalDateTime
+    else w.writeString(Format.convertToString(value))
   }
   implicit val javaSqlDateEncoder: Encoder[sql.Date] = Encoder { (w, value) =>
-    if (w.writingCbor) {
-      val seconds = value.getTime / 1000
-      w writeTag    Tag.EpochDateTime
-      w writeLong   seconds
-    } else {
-      w writeString Format.convertToString(value)
-    }
+    if (w.writingCbor) w ~ value.toLocalDate
+    else w.writeString(Format.convertToString(value))
   }
+  /** Nanoseconds since midnight, written as an int or a long. */
   val TimeTag = Tag.Other(1042)
+  val TimeStringTag = Tag.Other(1046)
+  /** Nanoseconds since midnight. `sql.Time` has no fraction below a millisecond. */
   implicit val javaSqlTimeEncoder: Encoder[sql.Time] = Encoder { (w, value) =>
     if (w.writingCbor) {
-      val seconds = value.getTime.toDouble / 1000 // TODO nanos?
-      w writeTag    TimeTag
-      w writeDouble seconds
+      val nanos = value.toLocalTime.toNanoOfDay + Math.floorMod(value.getTime, 1000L) * 1000000L
+      w.writeTag(TimeTag)
+      w.writeLong(nanos)
     } else {
       w writeString Format.convertToString(value)
     }
   }
-  implicit val javaTimeInstantEncoder: Encoder[Instant] = Encoder { (w, value) =>
-    // TODO optimize cbor for Instant
-    // - maybe see https://datatracker.ietf.org/doc/rfc9581/
-    // - maybe see https://datatracker.ietf.org/doc/draft-ietf-cbor-time-tag/
-    w writeString Format.convertToString(value)
+  val ExtendedTimeTag = Tag.Other(1001) // RFC 9581 tag 1001 - extended time
+  private def offsetText(offset: ZoneOffset): String = {
+    val id = offset.getId
+    if (id == "Z") "+00:00" else id
   }
-  implicit val localDateEncoder: Encoder[LocalDate] =
-    Encoder { (w, value) => w ~ sql.Date.valueOf(value) }
-  implicit val localTimeEncoder: Encoder[LocalTime] =
-    Encoder { (w, value) => w ~ sql.Time.valueOf(value) }
-  implicit val localDateTimeEncoder: Encoder[LocalDateTime] =
-    Encoder { (w, value) => w ~ sql.Timestamp.valueOf(value) }
+  private def zoneText(zone: ZoneId): String = zone match {
+    case offset: ZoneOffset => offsetText(offset)
+    case other              => other.getId
+  }
+  /** Key 1 is POSIX seconds, key -9 is nanoseconds, key -10 is an offset or time zone name. */
+  private def writeExtendedTime(w: Writer, instant: Instant, zone: String): Writer = {
+    val nano = instant.getNano
+    val fields = 1 + (if (nano != 0) 1 else 0) + (if (zone != null) 1 else 0)
+    w.writeTag(ExtendedTimeTag)
+    w.writeMapHeader(fields)
+    w.writeInt(1)
+    w.writeLong(instant.getEpochSecond)
+    if (nano != 0) {
+      w.writeInt(-9)
+      w.writeInt(nano)
+    }
+    if (zone != null) {
+      w.writeInt(-10)
+      w.writeString(zone)
+    }
+    w
+  }
+  implicit val javaTimeInstantEncoder: Encoder[Instant] = Encoder { (w, value) =>
+    if (w.writingCbor) writeExtendedTime(w, value, null)
+    else w.writeString(Format.convertToString(value))
+  }
+  implicit val localDateEncoder: Encoder[LocalDate] = Encoder { (w, value) =>
+    if (w.writingCbor) {
+      w.writeTag(DateTag)
+      w.writeLong(value.toEpochDay)
+    } else w.writeString(value.toString)
+  }
+  /** Nanoseconds since midnight. */
+  implicit val localTimeEncoder: Encoder[LocalTime] = Encoder { (w, value) =>
+    if (w.writingCbor) {
+      w.writeTag(TimeTag)
+      w.writeLong(value.toNanoOfDay)
+    } else w.writeString(Format.convertToString(value))
+  }
+  /** Tag 0 without a time offset. RFC 8949 requires a zone; a local date-time has none. */
+  implicit val localDateTimeEncoder: Encoder[LocalDateTime] = Encoder { (w, value) =>
+    if (w.writingCbor) {
+      w.writeTag(Tag.DateTimeString)
+      w.writeString(value.toString)
+    } else w ~ sql.Timestamp.valueOf(value)
+  }
   implicit val offsetDateTimeEncoder: Encoder[OffsetDateTime] = Encoder { (w, value) =>
-    // TODO optimize cbor for OffsetDateTime
-    // - maybe see https://datatracker.ietf.org/doc/rfc9581/
-    // - maybe see https://datatracker.ietf.org/doc/draft-ietf-cbor-time-tag/
-    w writeString Format.convertToString(value)
+    if (w.writingCbor) writeExtendedTime(w, value.toInstant, offsetText(value.getOffset))
+    else w.writeString(Format.convertToString(value))
   }
   implicit val offsetTimeEncoder: Encoder[OffsetTime] = Encoder { (w, value) =>
-    w writeString Format.convertToString(value)
+    if (w.writingCbor) {
+      w.writeTag(TimeStringTag)
+      w.writeString(Format.convertToString(value))
+    } else w.writeString(Format.convertToString(value))
   }
   implicit val zonedDateTimeEncoder: Encoder[ZonedDateTime] = Encoder { (w, value) =>
-    // TODO optimize cbor for ZonedDateTime
-    // - maybe see https://datatracker.ietf.org/doc/rfc9581/
-    // - maybe see https://datatracker.ietf.org/doc/draft-ietf-cbor-time-tag/
-    w writeString Format.convertToString(value)
+    if (w.writingCbor) writeExtendedTime(w, value.toInstant, zoneText(value.getZone))
+    else w.writeString(Format.convertToString(value))
   }
 }
 
@@ -390,6 +422,169 @@ object BorerNestedArraysEncoder {
 object BorerDatetimeDecoders {
   import io.bullet.borer.{DataItem => DI}
   import ValueConverter._
+
+  private class ExtendedTime(val instant: Instant, val zone: String) {
+    def toOffsetDateTime: OffsetDateTime =
+      OffsetDateTime.ofInstant(instant, offsetOf(instant, zone))
+    def toZonedDateTime: ZonedDateTime =
+      ZonedDateTime.ofInstant(instant, zoneIdOf(instant, zone))
+    def toAny: Any =
+      if (zone == null) instant
+      else if (isNumOffset(zone)) toOffsetDateTime
+      else toZonedDateTime
+  }
+
+  private def isNumOffset(zone: String): Boolean =
+    zone == "Z" || (zone.nonEmpty && { val c = zone.charAt(0); c == '+' || c == '-' })
+
+  private def offsetOf(instant: Instant, zone: String): ZoneOffset =
+    if (zone == null) ZoneOffset.UTC
+    else if (isNumOffset(zone)) ZoneOffset.of(zone)
+    else instant.atZone(ZoneId.of(zone)).getOffset
+
+  private def zoneIdOf(instant: Instant, zone: String): ZoneId =
+    if (zone == null) ZoneOffset.UTC
+    else if (isNumOffset(zone)) ZoneOffset.of(zone)
+    else ZoneId.of(zone)
+
+  private def splitEpochDouble(value: Double): (Long, Long) = {
+    val whole = Math.floor(value)
+    val seconds = whole.toLong
+    val nanos = Math.round((value - whole) * 1000000000d)
+    if (nanos == 1000000000L) (seconds + 1, 0L) else (seconds, nanos)
+  }
+
+  private def skipExtendedValue(reader: Reader): Unit = {
+    if (reader.hasTag) {
+      reader.readTag()
+      skipExtendedValue(reader)
+    } else reader.skipElement()
+  }
+
+  /** Tag 1001 is already consumed. Key 1 is seconds. Keys -3, -6, and -9 add a fraction. */
+  private def readExtendedTime(reader: Reader): ExtendedTime = {
+    import reader._
+    val count = dataItem() match {
+      case DI.MapHeader => readMapHeader()
+      case DI.MapStart  => readMapStart(); -1L
+      case _            => unexpectedDataItem(expected = "extended time")
+    }
+    var hasSeconds = false
+    var seconds = 0L
+    var hasDouble = false
+    var secondsDouble = 0.0
+    var nanoAdj = 0L
+    var sawFraction = false
+    var zone: String = null
+    def fraction(multiplier: Long): Unit = {
+      if (sawFraction) sys.error("extended time has more than one fraction key")
+      sawFraction = true
+      val fraction = readLong()
+      if (fraction < 0) sys.error("extended time fraction must be unsigned")
+      nanoAdj = Math.multiplyExact(fraction, multiplier)
+    }
+    def one(): Unit = {
+      if (hasLong) {
+        val key = readLong()
+        key match {
+          case 1 =>
+            dataItem() match {
+              case DI.Int | DI.Long =>
+                seconds = readLong()
+                hasSeconds = true
+              case DI.Float | DI.Float16 =>
+                secondsDouble = readFloat().toDouble
+                hasDouble = true
+              case DI.Double =>
+                secondsDouble = readDouble()
+                hasDouble = true
+              case _ => unexpectedDataItem(expected = "epoch seconds")
+            }
+          case -3 => fraction(1000000L)
+          case -6 => fraction(1000L)
+          case -9 => fraction(1L)
+          case -1 | -13 | 13 =>
+            dataItem() match {
+              case DI.Int | DI.Long =>
+                val scale = readLong()
+                if (scale != 0) sys.error(s"unsupported timescale $scale")
+              case DI.String | DI.Chars | DI.Text | DI.TextStart =>
+                sys.error(s"unsupported timescale ${readString()}")
+              case _ => unexpectedDataItem(expected = "timescale")
+            }
+          case -10 | 10 =>
+            zone = readString()
+          case key if key < 0 =>
+            skipExtendedValue(reader)
+          case key =>
+            sys.error(s"unsupported extended time key $key")
+        }
+      } else if (hasString) {
+        readString()
+        skipExtendedValue(reader)
+      } else unexpectedDataItem(expected = "extended time key")
+    }
+    if (count < 0) while (!tryReadBreak()) one()
+    else {
+      var i = 0L
+      while (i < count) { one(); i += 1 }
+    }
+    val instant =
+      if (hasSeconds) Instant.ofEpochSecond(seconds, nanoAdj)
+      else if (hasDouble) {
+        val (wholeSeconds, nanos) = splitEpochDouble(secondsDouble)
+        Instant.ofEpochSecond(wholeSeconds, nanos + nanoAdj)
+      } else sys.error("extended time is missing base time")
+    new ExtendedTime(instant, zone)
+  }
+
+  def readExtendedAny(reader: Reader): Any = readExtendedTime(reader).toAny
+
+  /** Same zone test as querease date-time parsing: a marker after the local date-time. */
+  private val zoneInfoRegex = """^.{11,}?[^\d:\.]""".r
+  private def withTimeSeparator(value: String): String =
+    if (value.length > 10 && (value.charAt(10) == ' ' || value.charAt(10) == '_')) {
+      val chars = value.toCharArray
+      chars(10) = 'T'
+      new String(chars)
+    } else value
+  /** No offset is a [[LocalTime]]. An offset is an [[OffsetTime]]. */
+  def readTimeString(value: String): AnyRef =
+    if (value.indexOf('+') >= 0 || value.indexOf('-') >= 0 ||
+        value.indexOf('Z') >= 0 || value.indexOf('z') >= 0)
+      OffsetTime.parse(value)
+    else
+      LocalTime.parse(value)
+  /** Tag 0. No offset is a [[LocalDateTime]]. An offset is an [[OffsetDateTime]]. */
+  def readDateTimeString(value: String): AnyRef = {
+    val text = withTimeSeparator(value)
+    if (zoneInfoRegex.findFirstIn(value).nonEmpty)
+      OffsetDateTime.parse(text)
+    else
+      LocalDateTime.parse(text)
+  }
+  def sqlTimeFromNanos(nanos: Long): sql.Time = {
+    val local = LocalTime.ofNanoOfDay(nanos)
+    val time = sql.Time.valueOf(local)
+    new sql.Time(time.getTime + local.getNano / 1000000)
+  }
+  def sqlTimeFromEpochSeconds(seconds: Double): sql.Time =
+    new sql.Time(Math.round(seconds * 1000))
+  /** Tag 1: integer or float seconds since 1970-01-01T00:00Z. */
+  def readEpochInstant(reader: Reader): Instant = {
+    import reader._
+    dataItem() match {
+      case DI.Int | DI.Long => Instant.ofEpochSecond(readLong())
+      case DI.Float | DI.Float16 =>
+        val (seconds, nanos) = splitEpochDouble(readFloat().toDouble)
+        Instant.ofEpochSecond(seconds, nanos)
+      case DI.Double =>
+        val (seconds, nanos) = splitEpochDouble(readDouble())
+        Instant.ofEpochSecond(seconds, nanos)
+      case _ => unexpectedDataItem(expected = "epoch seconds")
+    }
+  }
+
   implicit val javaSqlTimestampDecoder: Decoder[Timestamp] = Decoder { reader =>
     import reader._
     def toSqlTimestamp(v: AnyRef) =
@@ -400,8 +595,8 @@ object BorerDatetimeDecoders {
       }
     dataItem() match {
       case DI.Chars | DI.String                 => toSqlTimestamp(readString())
-      case _ if tryReadTag(Tag.DateTimeString)  => toSqlTimestamp(readString())
-      case _ if tryReadTag(Tag.EpochDateTime)   => new Timestamp((readDouble() * 1000).toLong)
+      case _ if tryReadTag(Tag.DateTimeString)  => toSqlTimestamp(readDateTimeString(readString()))
+      case _ if tryReadTag(Tag.EpochDateTime)   => toSqlTimestamp(readEpochInstant(reader))
       case DI.Double                            => new Timestamp((readDouble() * 1000).toLong)
       case _                                    => unexpectedDataItem(expected = "Timestamp")
     }
@@ -416,8 +611,10 @@ object BorerDatetimeDecoders {
       }
     dataItem() match {
       case DI.Chars | DI.String                 => toSqlDate(readString())
-      case _ if tryReadTag(Tag.DateTimeString)  => toSqlDate(readString())
-      case _ if tryReadTag(Tag.EpochDateTime)   => new sql.Date(readLong() * 1000)
+      case _ if tryReadTag(Tag.DateTimeString)  => toSqlDate(readDateTimeString(readString()))
+      case _ if tryReadTag(BorerDatetimeEncoders.DateTag) =>
+        sql.Date.valueOf(LocalDate.ofEpochDay(readLong()))
+      case _ if tryReadTag(Tag.EpochDateTime)   => toSqlDate(readEpochInstant(reader))
       case DI.Int | DI.Long                     => new sql.Date(readLong() * 1000)
       case _                                    => unexpectedDataItem(expected = "Date")
     }
@@ -432,11 +629,13 @@ object BorerDatetimeDecoders {
       }
     dataItem() match {
       case DI.Chars | DI.String                 => toSqlTime(readString())
-      case _ if tryReadTag(Tag.DateTimeString)  => toSqlTime(readString())
+      case _ if tryReadTag(Tag.DateTimeString)  => toSqlTime(readDateTimeString(readString()))
+      case _ if tryReadTag(BorerDatetimeEncoders.TimeStringTag) =>
+        toSqlTime(readTimeString(readString()))
       case _ if tryReadTag(BorerDatetimeEncoders.TimeTag)
-                                                => new sql.Time((readDouble() * 1000).toLong)
-      case _ if tryReadTag(Tag.EpochDateTime)   => new sql.Time((readDouble() * 1000).toLong)
-      case DI.Double                            => new sql.Time((readDouble() * 1000).toLong)
+                                                => sqlTimeFromNanos(readLong())
+      case _ if tryReadTag(Tag.EpochDateTime)   => toSqlTime(readEpochInstant(reader))
+      case DI.Double                            => sqlTimeFromEpochSeconds(readDouble())
       case _                                    => unexpectedDataItem(expected = "Time")
     }
   }
@@ -450,16 +649,30 @@ object BorerDatetimeDecoders {
       }
     dataItem() match {
       case DI.Chars | DI.String               => toInstant(readString())
-      case _ if tryReadTag(Tag.DateTimeString)=> toInstant(readString())
-      case _ if tryReadTag(Tag.EpochDateTime) => Instant.ofEpochMilli((readDouble() * 1000).toLong)
+      case _ if tryReadTag(Tag.DateTimeString)=> toInstant(readDateTimeString(readString()))
+      case _ if tryReadTag(BorerDatetimeEncoders.ExtendedTimeTag) =>
+        readExtendedTime(reader).instant
+      case _ if tryReadTag(Tag.EpochDateTime) => readEpochInstant(reader)
       case DI.Double                          => Instant.ofEpochMilli((readDouble() * 1000).toLong)
       case _                                  => unexpectedDataItem(expected = "Instant")
     }
   }
-  implicit val localDateDecoder: Decoder[LocalDate] =
-    Decoder { r => r[sql.Date].toLocalDate() }
-  implicit val localTimeDecoder: Decoder[LocalTime] =
-    Decoder { r => r[sql.Time].toLocalTime() }
+  implicit val localDateDecoder: Decoder[LocalDate] = Decoder { reader =>
+    import reader._
+    if (tryReadTag(BorerDatetimeEncoders.DateTag))
+      LocalDate.ofEpochDay(readLong())
+    else
+      reader.read[sql.Date]().toLocalDate()
+  }
+  implicit val localTimeDecoder: Decoder[LocalTime] = Decoder { reader =>
+    import reader._
+    if (tryReadTag(BorerDatetimeEncoders.TimeTag))
+      LocalTime.ofNanoOfDay(readLong())
+    else {
+      val time = reader.read[sql.Time]()
+      time.toLocalTime.withNano(Math.floorMod(time.getTime, 1000L).toInt * 1000000)
+    }
+  }
   implicit val localDateTimeDecoder: Decoder[LocalDateTime] =
     Decoder { r => r[sql.Timestamp].toLocalDateTime() }
   implicit val offsetDateTimeDecoder: Decoder[OffsetDateTime] = Decoder { reader =>
@@ -472,8 +685,10 @@ object BorerDatetimeDecoders {
       }
     dataItem() match {
       case DI.Chars | DI.String               => toOffsetDateTime(readString())
-      case _ if tryReadTag(Tag.DateTimeString)=> toOffsetDateTime(readString())
-      case _ if tryReadTag(Tag.EpochDateTime) => toOffsetDateTime(Instant.ofEpochMilli((readDouble() * 1000).toLong))
+      case _ if tryReadTag(Tag.DateTimeString)=> toOffsetDateTime(readDateTimeString(readString()))
+      case _ if tryReadTag(BorerDatetimeEncoders.ExtendedTimeTag) =>
+        readExtendedTime(reader).toOffsetDateTime
+      case _ if tryReadTag(Tag.EpochDateTime) => toOffsetDateTime(readEpochInstant(reader))
       case DI.Double                          => toOffsetDateTime(Instant.ofEpochMilli((readDouble() * 1000).toLong))
       case _                                  => unexpectedDataItem(expected = "OffsetDateTime")
     }
@@ -488,10 +703,12 @@ object BorerDatetimeDecoders {
       }
     dataItem() match {
       case DI.Chars | DI.String               => toOffsetTime(readString())
-      case _ if tryReadTag(Tag.DateTimeString)=> toOffsetTime(readString())
+      case _ if tryReadTag(Tag.DateTimeString)=> toOffsetTime(readDateTimeString(readString()))
+      case _ if tryReadTag(BorerDatetimeEncoders.TimeStringTag) =>
+        toOffsetTime(readTimeString(readString()))
       case _ if tryReadTag(BorerDatetimeEncoders.TimeTag)
-                                              => toOffsetTime(new sql.Time((readDouble() * 1000).toLong))
-      case _ if tryReadTag(Tag.EpochDateTime) => toOffsetTime(Instant.ofEpochMilli((readDouble() * 1000).toLong))
+                                              => toOffsetTime(LocalTime.ofNanoOfDay(readLong()))
+      case _ if tryReadTag(Tag.EpochDateTime) => toOffsetTime(readEpochInstant(reader))
       case DI.Double                          => toOffsetTime(Instant.ofEpochMilli((readDouble() * 1000).toLong))
       case _                                  => unexpectedDataItem(expected = "OffsetTime")
     }
@@ -506,8 +723,10 @@ object BorerDatetimeDecoders {
       }
     dataItem() match {
       case DI.Chars | DI.String               => toZonedDateTime(readString())
-      case _ if tryReadTag(Tag.DateTimeString)=> toZonedDateTime(readString())
-      case _ if tryReadTag(Tag.EpochDateTime) => toZonedDateTime(Instant.ofEpochMilli((readDouble() * 1000).toLong))
+      case _ if tryReadTag(Tag.DateTimeString)=> toZonedDateTime(readDateTimeString(readString()))
+      case _ if tryReadTag(BorerDatetimeEncoders.ExtendedTimeTag) =>
+        readExtendedTime(reader).toZonedDateTime
+      case _ if tryReadTag(Tag.EpochDateTime) => toZonedDateTime(readEpochInstant(reader))
       case DI.Double                          => toZonedDateTime(Instant.ofEpochMilli((readDouble() * 1000).toLong))
       case _                                  => unexpectedDataItem(expected = "ZonedDateTime")
     }
@@ -556,15 +775,27 @@ class BorerNestedArraysTransformer(reader: Reader, handler: ResultEncoder) {
           if      (hasTag(Tag.PositiveBigNum))   read[JBigInteger]()
           else if (hasTag(Tag.NegativeBigNum))   read[JBigInteger]()
           else if (hasTag(Tag.DecimalFraction))  read[JBigDecimal]()
-          else if (hasTag(Tag.DateTimeString))   read[Timestamp]()
+          else if (hasTag(Tag.DateTimeString)) {
+            readTag()
+            BorerDatetimeDecoders.readDateTimeString(readString())
+          }
+          else if (hasTag(BorerDatetimeEncoders.TimeStringTag)) {
+            readTag()
+            BorerDatetimeDecoders.readTimeString(readString())
+          }
+          else if (hasTag(BorerDatetimeEncoders.ExtendedTimeTag)) {
+            readTag()
+            BorerDatetimeDecoders.readExtendedAny(reader)
+          }
+          else if (hasTag(BorerDatetimeEncoders.DateTag)) read[LocalDate]()
           else if (hasTag(Tag.EpochDateTime)) {
             readTag()
-            dataItem() match {
-              case DI.Int | DI.Long   => new sql.Date(readLong() * 1000)
-              case _                  => new Timestamp((readDouble() * 1000).toLong)
-            }
+            BorerDatetimeDecoders.readEpochInstant(reader)
           }
-          else if (hasTag(BorerDatetimeEncoders.TimeTag)) read[sql.Time]()
+          else if (hasTag(BorerDatetimeEncoders.TimeTag)) {
+            readTag()
+            LocalTime.ofNanoOfDay(readLong())
+          }
           else readString()                                   // unexpected
         }
         case DI.SimpleValue   => handleKeyOrValue(readInt())  // unexpected
@@ -578,6 +809,7 @@ class BorerNestedArraysTransformer(reader: Reader, handler: ResultEncoder) {
     handler.writeStartOfInput()
     while (transformNext()) {}
   }
+
 }
 
 import io.bullet.borer.compat.pekko.ByteStringProvider
@@ -903,9 +1135,8 @@ object TresqlResultSerializer {
   }
   private def headerIterator(row: RowLike, includeHeaders: Boolean) =
     new TresqlColsIterator(row.columns.map(_.name).toVector.iterator, includeHeaders, () => {})
-  private def valuesIterator(row: RowLike, includeHeaders: Boolean, closeAfterUse: Boolean) = {
+  private def valuesIterator(row: RowLike, includeHeaders: Boolean, closeAfterUse: Boolean) =
     new TresqlColsIterator(row.values.iterator, includeHeaders, () => if (closeAfterUse) row.close())
-  }
 
   def rowSource(
     createResult:   () => RowLike,

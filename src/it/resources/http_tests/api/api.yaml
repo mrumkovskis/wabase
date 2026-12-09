@@ -11,6 +11,8 @@ response: {
   "cmd_it_template_md": ["get"],
   "cmd_it_upper": ["post"],
   "current_user": ["get"],
+  "date_time_types_scala": ["get", "list"],
+  "date_time_types_scala_pg": ["get", "list"],
   "email_batch_test": ["insert"],
   "email_test": ["insert"],
   "email_html_test": ["insert"],

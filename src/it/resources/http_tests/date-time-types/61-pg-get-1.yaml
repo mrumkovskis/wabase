@@ -1,0 +1,35 @@
+path: /data/date_time_types_scala_pg/1
+headers:
+  Accept: application/json
+response_headers:
+  Content-Type: application/json
+response:
+  id:                         1
+  on_date_local_date:         "2024-03-15"
+  on_date_sql_date:           "2024-03-15"
+  at_time_local_time:         "10:15:30"
+  at_time_offset_time:        "10:15:30+03:00"
+  at_time_sql_time:           "10:15:30"
+  date_time_local_date:       "2024-03-15"
+  date_time_local_time:       "10:15:30"
+  date_time_local_date_time:  "2024-03-15 10:15:30"
+  date_time_offset_date_time: "2024-03-15T10:15:30+02:00"
+  date_time_offset_time:      "10:15:30+02:00"
+  date_time_instant:          "2024-03-15T08:15:30Z"
+  date_time_zoned:            "2024-03-15T10:15:30+02:00[Europe/Riga]"
+  date_time_sql_date:         "2024-03-15"
+  date_time_sql_time:         "10:15:30"
+  date_time_sql_timestamp:    "2024-03-15 10:15:30"
+  tstz_local_date:            "2024-03-15"
+  tstz_local_time:            "10:15:30"
+  tstz_local_date_time:       "2024-03-15 10:15:30"
+  tstz_offset_date_time:      "2024-03-15T08:15:30Z"
+  tstz_offset_time:           "08:15:30Z"
+  tstz_instant:               "2024-03-15T08:15:30Z"
+  tstz_zoned:                 "2024-03-15T08:15:30Z"
+  tstz_sql_date:              "2024-03-15"
+  tstz_sql_time:              "10:15:30"
+  tstz_sql_timestamp:         "2024-03-15 10:15:30"
+  timetz_local_time:          "10:15:30"
+  timetz_offset_time:         "10:15:30+02:00"
+  timetz_sql_time:            "10:15:30"

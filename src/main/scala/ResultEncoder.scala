@@ -10,7 +10,8 @@ import io.bullet.borer.compat.pekko.ByteStringProvider
 import java.io
 import java.io.{OutputStream, OutputStreamWriter}
 import java.math.{BigDecimal => JBigDecimal, BigInteger => JBigInteger}
-import java.time.{LocalDate, LocalDateTime, LocalTime}
+import java.time.{Instant, LocalDate, LocalDateTime, LocalTime, OffsetDateTime, OffsetTime, ZonedDateTime}
+import java.time.temporal.Temporal
 import java.util.zip.ZipOutputStream
 import org.mojoz.querease.FieldFilter
 import org.mojoz.metadata.{Type, ViewDef}
@@ -216,6 +217,21 @@ abstract class ResultRenderer(
       case t => t.isComplexType || t.name == "json"
     })
 
+  /** Tresql reads the JDBC class. A temporal view field is converted to its mojoz scala class
+    * so [[Format.convertToType]] applies `data.timezone`. Strings and non-temporal values stay as read.
+    */
+  protected def temporalViewValue(name: String, value: Any, context: Context): Any = {
+    if (value == null || name == null || context.resultFilter == null || !ResultRenderer.isTemporalValue(value))
+      value
+    else {
+      val tpe = context.resultFilter.type_(name)
+      if (tpe == null || tpe.isComplexType) value
+      else ResultRenderer.typeNameToTemporalClass.get(tpe.name) match {
+        case Some(cls) if !cls.isInstance(value) => Format.convertToType(value, cls)
+        case _ => value
+      }
+    }
+  }
   override def writeValue(value: Any): Boolean = {
     val context = contextStack.head
     if (context.readingNames) {
@@ -229,7 +245,7 @@ abstract class ResultRenderer(
           case null => renderRawValue(null)
           case jsonString: String if shouldRenderAsJson(name, context) =>
             new ResultRenderer.JsonForwarder(this).forwardJson(ByteString(jsonString))
-          case _ => renderRawValue(value)
+          case _ => renderRawValue(temporalViewValue(name, value, context))
         }
       }
     } else  {
@@ -288,6 +304,25 @@ abstract class ResultRenderer(
 }
 
 object ResultRenderer {
+  private val temporalScalaClasses: Set[Class[_]] = Set(
+    classOf[java.sql.Date], classOf[java.sql.Time], classOf[java.sql.Timestamp],
+    classOf[Instant], classOf[LocalDate], classOf[LocalDateTime], classOf[LocalTime],
+    classOf[OffsetDateTime], classOf[OffsetTime], classOf[ZonedDateTime],
+  )
+  private def isTemporalValue(value: Any): Boolean = value match {
+    case _: java.util.Date => true
+    case _: Temporal => true
+    case _ => false
+  }
+  private lazy val typeNameToTemporalClass: Map[String, Class[_]] = {
+    import org.mojoz.metadata.TypeMetadata
+    import org.mojoz.querease.ValueConverter.supportedClassNameToClass
+    TypeMetadata.customizedTypeDefs.flatMap { td =>
+      td.targetNames.get("scala").flatMap { scalaName =>
+        supportedClassNameToClass.get(scalaName).filter(temporalScalaClasses.contains).map(td.name -> _)
+      }
+    }.toMap
+  }
   class Context(
     val isForRows:    Boolean,
     val resultFilter: ResultRenderer.ResultFilter,
@@ -391,13 +426,22 @@ object ResultRenderer {
           if      (r.hasTag(Tag.PositiveBigNum))   wv(r[JBigInteger])
           else if (r.hasTag(Tag.NegativeBigNum))   wv(r[JBigInteger])
           else if (r.hasTag(Tag.DecimalFraction))  wv(r[JBigDecimal])
-          else if (r.hasTag(Tag.DateTimeString))   wv(r[LocalDateTime])
+          else if (r.hasTag(Tag.DateTimeString)) {
+            r.readTag()
+            wv(BorerDatetimeDecoders.readDateTimeString(r.readString()))
+          }
+          else if (r.hasTag(BorerDatetimeEncoders.TimeStringTag)) {
+            r.readTag()
+            wv(BorerDatetimeDecoders.readTimeString(r.readString()))
+          }
+          else if (r.hasTag(BorerDatetimeEncoders.DateTag)) wv(r[LocalDate])
+          else if (r.hasTag(BorerDatetimeEncoders.ExtendedTimeTag)) {
+            r.readTag()
+            wv(BorerDatetimeDecoders.readExtendedAny(r))
+          }
           else if (r.hasTag(Tag.EpochDateTime)) {
             r.readTag()
-            r.dataItem() match {
-              case DI.Int | DI.Long   => wv(r[LocalDate])
-              case _                  => wv(r[LocalDateTime])
-            }
+            wv(BorerDatetimeDecoders.readEpochInstant(r))
           }
           else if (r.hasTag(BorerDatetimeEncoders.TimeTag)) wv(r[LocalTime])
           else wv(r[String])

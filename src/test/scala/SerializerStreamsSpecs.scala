@@ -618,26 +618,133 @@ class SerializerStreamsSpecs extends FlatSpec with Matchers with TestQuereaseIni
       case ba: Array[Byte] =>
         new String(ba, "UTF-8")
     })                                  shouldBe  "Rūķīši"
-    test(java.sql.Date.valueOf("1969-01-01")) shouldBe (classOf[java.sql.Date], java.sql.Date.valueOf("1969-01-01"))
-    test(java.sql.Date.valueOf("1971-01-01")) shouldBe (classOf[java.sql.Date], java.sql.Date.valueOf("1971-01-01"))
+    test(java.sql.Date.valueOf("1969-01-01")) shouldBe (classOf[java.time.LocalDate], java.time.LocalDate.of(1969, 1, 1))
+    test(java.sql.Date.valueOf("1971-01-01")) shouldBe (classOf[java.time.LocalDate], java.time.LocalDate.of(1971, 1, 1))
     test(java.sql.Time.valueOf("12:34:55")) shouldBe
-      (classOf[java.sql.Time], java.sql.Time.valueOf("12:34:55"))
-    test(java.sql.Timestamp.valueOf("1969-01-01 00:00:00.0")) shouldBe
-      (classOf[java.sql.Timestamp], java.sql.Timestamp.valueOf("1969-01-01 00:00:00.0"))
-    test(java.sql.Timestamp.valueOf("1969-01-01 00:00:00.001")) shouldBe
-      (classOf[java.sql.Timestamp], java.sql.Timestamp.valueOf("1969-01-01 00:00:00.001"))
-    test(java.sql.Timestamp.valueOf("1971-01-01 00:00:00.001")) shouldBe
-      (classOf[java.sql.Timestamp], java.sql.Timestamp.valueOf("1971-01-01 00:00:00.001"))
-    test(java.sql.Date.valueOf("1969-01-01").toLocalDate) shouldBe (classOf[java.sql.Date], java.sql.Date.valueOf("1969-01-01"))
-    test(java.sql.Date.valueOf("1971-01-01").toLocalDate) shouldBe (classOf[java.sql.Date], java.sql.Date.valueOf("1971-01-01"))
+      (classOf[java.time.LocalTime], java.time.LocalTime.of(12, 34, 55))
+    val early   = java.sql.Timestamp.valueOf("1969-01-01 00:00:00.0")
+    val earlyMs = java.sql.Timestamp.valueOf("1969-01-01 00:00:00.001")
+    val laterMs = java.sql.Timestamp.valueOf("1971-01-01 00:00:00.001")
+    test(early)   shouldBe (classOf[java.time.LocalDateTime], early.toLocalDateTime)
+    test(earlyMs) shouldBe (classOf[java.time.LocalDateTime], earlyMs.toLocalDateTime)
+    test(laterMs) shouldBe (classOf[java.time.LocalDateTime], laterMs.toLocalDateTime)
+    test(java.sql.Date.valueOf("1969-01-01").toLocalDate) shouldBe (classOf[java.time.LocalDate], java.time.LocalDate.of(1969, 1, 1))
+    test(java.sql.Date.valueOf("1971-01-01").toLocalDate) shouldBe (classOf[java.time.LocalDate], java.time.LocalDate.of(1971, 1, 1))
     test(java.sql.Time.valueOf("12:34:55").toLocalTime) shouldBe
-      (classOf[java.sql.Time], java.sql.Time.valueOf("12:34:55"))
-    test(java.sql.Timestamp.valueOf("1969-01-01 00:00:00.0").toLocalDateTime) shouldBe
-      (classOf[java.sql.Timestamp], java.sql.Timestamp.valueOf("1969-01-01 00:00:00.0"))
-    test(java.sql.Timestamp.valueOf("1969-01-01 00:00:00.001").toLocalDateTime) shouldBe
-      (classOf[java.sql.Timestamp], java.sql.Timestamp.valueOf("1969-01-01 00:00:00.001"))
-    test(java.sql.Timestamp.valueOf("1971-01-01 00:00:00.001").toLocalDateTime) shouldBe
-      (classOf[java.sql.Timestamp], java.sql.Timestamp.valueOf("1971-01-01 00:00:00.001"))
+      (classOf[java.time.LocalTime], java.time.LocalTime.of(12, 34, 55))
+    val timeMillis   = new java.sql.Time(java.sql.Time.valueOf("10:15:30").getTime + 123)
+    val localNanos   = java.time.LocalTime.of(10, 15, 30, 123456789)
+    val oneSecond    = java.time.LocalTime.of(0, 0, 1, 1)
+    val threeSeconds = java.time.LocalTime.of(0, 0, 3)
+    test(timeMillis)   shouldBe (classOf[java.time.LocalTime], java.time.LocalTime.of(10, 15, 30, 123000000))
+    test(localNanos)   shouldBe (classOf[java.time.LocalTime], localNanos)
+    test(oneSecond)    shouldBe (classOf[java.time.LocalTime], oneSecond)
+    test(threeSeconds) shouldBe (classOf[java.time.LocalTime], threeSeconds)
+    test(early.toLocalDateTime)   shouldBe (classOf[java.time.LocalDateTime], early.toLocalDateTime)
+    test(earlyMs.toLocalDateTime) shouldBe (classOf[java.time.LocalDateTime], earlyMs.toLocalDateTime)
+    test(laterMs.toLocalDateTime) shouldBe (classOf[java.time.LocalDateTime], laterMs.toLocalDateTime)
+    val micros = java.sql.Timestamp.valueOf("2024-10-12 06:11:08.382568")
+    test(micros) shouldBe (classOf[java.time.LocalDateTime], micros.toLocalDateTime)
+    serializeValuesToHexString(List(micros).iterator, bufferSizeHint = 256) should include (
+      micros.toLocalDateTime.toString.getBytes("UTF-8").map(b => "%02x".format(b)).mkString)
+    def tagged(write: io.bullet.borer.Writer => Unit): Array[Byte] = {
+      val encoder = io.bullet.borer.Encoder[Unit]((w, _) => { write(w); w })
+      Cbor.encode(())(encoder).toByteArray
+    }
+    def transformOne(bytes: Array[Byte]): Any = {
+      var deserialized: Any = null
+      val handler = new ResultRenderer(isCollection = false, null, hasHeaders = false) {
+        override def renderValue(value: Any): Unit = {}
+        override def writeValue(value: Any): Boolean = { deserialized = value; true }
+      }
+      val transformer = new BorerNestedArraysTransformer(Cbor.reader(bytes), handler)
+      handler.writeStartOfInput()
+      while (transformer.transformNext()) {}
+      deserialized
+    }
+    def tag0(text: String): Array[Byte] = tagged { w =>
+      w.writeTag(io.bullet.borer.Tag.DateTimeString)
+      w.writeString(text)
+    }
+    transformOne(tag0("2024-10-12T06:11:08.382568")) shouldBe
+      java.time.LocalDateTime.parse("2024-10-12T06:11:08.382568")
+    transformOne(tag0("2024-10-12 06:11:08.382568")) shouldBe
+      java.time.LocalDateTime.parse("2024-10-12T06:11:08.382568")
+    transformOne(tag0("2024-03-15T23:59:59.123Z")) shouldBe
+      java.time.OffsetDateTime.parse("2024-03-15T23:59:59.123Z")
+    transformOne(tag0("2024-10-12T06:11:08.382568+07:00")) shouldBe
+      java.time.OffsetDateTime.parse("2024-10-12T06:11:08.382568+07:00")
+    transformOne(tag0("2024-12-31T23:59:59.123-05:30")) shouldBe
+      java.time.OffsetDateTime.parse("2024-12-31T23:59:59.123-05:30")
+    intercept[java.time.format.DateTimeParseException] {
+      transformOne(tag0("2024-10-12T06:11:08.382568+03:00[Europe/Riga]"))
+    }
+    import BorerDatetimeDecoders._
+    def timeString(text: String): Array[Byte] = tagged { w =>
+      w.writeTag(BorerDatetimeEncoders.TimeStringTag)
+      w.writeString(text)
+    }
+    transformOne(timeString("10:15:30"))           shouldBe java.time.LocalTime.parse("10:15:30")
+    transformOne(timeString("10:15:30.382568"))    shouldBe java.time.LocalTime.parse("10:15:30.382568")
+    transformOne(timeString("10:15:30+02:00"))     shouldBe java.time.OffsetTime.parse("10:15:30+02:00")
+    transformOne(timeString("23:59:59.123Z"))      shouldBe java.time.OffsetTime.parse("23:59:59.123Z")
+    transformOne(timeString("23:59:59.123-05:30")) shouldBe java.time.OffsetTime.parse("23:59:59.123-05:30")
+    Cbor.decode(timeString("10:15:30")).to[java.time.LocalTime].value shouldBe
+      java.time.LocalTime.parse("10:15:30")
+    Cbor.decode(timeString("10:15:30+02:00")).to[java.time.OffsetTime].value shouldBe
+      java.time.OffsetTime.parse("10:15:30+02:00")
+    val offsetTime = java.time.OffsetTime.parse("10:42:15.123456+02:00")
+    val utcTime = java.time.OffsetTime.parse("23:59:59.123Z")
+    test(offsetTime) shouldBe (classOf[java.time.OffsetTime], offsetTime)
+    test(utcTime) shouldBe (classOf[java.time.OffsetTime], utcTime)
+    Cbor.decode(tag0("2024-10-12T06:11:08.382568")).to[java.sql.Timestamp].value shouldBe micros
+    def tag1(write: io.bullet.borer.Writer => Unit): Array[Byte] = tagged { w =>
+      w.writeTag(io.bullet.borer.Tag.EpochDateTime)
+      write(w)
+    }
+    transformOne(tag1(_.writeInt(0)))       shouldBe java.time.Instant.EPOCH
+    transformOne(tag1(_.writeInt(-1)))      shouldBe java.time.Instant.ofEpochSecond(-1)
+    transformOne(tag1(_.writeDouble(1.5)))  shouldBe java.time.Instant.ofEpochSecond(1, 500000000)
+    transformOne(tag1(_.writeDouble(-1.5))) shouldBe java.time.Instant.ofEpochSecond(-2, 500000000)
+    Cbor.decode(tag1(_.writeDouble(1.5))).to[java.time.Instant].value shouldBe
+      java.time.Instant.ofEpochSecond(1, 500000000)
+    val epoch       = java.time.Instant.EPOCH
+    val instant     = java.time.Instant.parse("2024-10-12T03:11:08.382568Z")
+    val beforeEpoch = java.time.Instant.parse("1969-12-31T23:59:59.123456789Z")
+    val offset      = java.time.OffsetDateTime.parse("2024-10-12T06:11:08.382568+07:00")
+    val utc         = java.time.OffsetDateTime.parse("2024-03-15T23:59:59.123Z")
+    val negativeOffs= java.time.OffsetDateTime.parse("2024-12-31T23:59:59.123-05:30")
+    val zoned       = java.time.ZonedDateTime.parse("2024-10-12T06:11:08.382568+03:00[Europe/Riga]")
+    val winter      = java.time.ZonedDateTime.parse("2024-03-15T10:15:30+02:00[Europe/Riga]")
+    serializeValuesToHexString(List(epoch).iterator, bufferSizeHint = 256) should include ("d903e9")
+    test(epoch)       shouldBe (classOf[java.time.Instant], epoch)
+    test(instant)     shouldBe (classOf[java.time.Instant], instant)
+    test(beforeEpoch) shouldBe (classOf[java.time.Instant], beforeEpoch)
+    test(offset)      shouldBe (classOf[java.time.OffsetDateTime], offset)
+    test(utc)         shouldBe (classOf[java.time.OffsetDateTime], utc)
+    test(negativeOffs)shouldBe (classOf[java.time.OffsetDateTime], negativeOffs)
+    test(zoned)       shouldBe (classOf[java.time.ZonedDateTime], zoned)
+    test(winter)      shouldBe (classOf[java.time.ZonedDateTime], winter)
+    import BorerDatetimeEncoders._
+    import BorerDatetimeDecoders._
+    def roundTrip[T: io.bullet.borer.Encoder: io.bullet.borer.Decoder](value: T): T =
+      Cbor.decode(Cbor.encode(value).toByteArray).to[T].value
+    roundTrip(instant)      shouldBe instant
+    roundTrip(beforeEpoch)  shouldBe beforeEpoch
+    roundTrip(offset)       shouldBe offset
+    roundTrip(utc)          shouldBe utc
+    roundTrip(negativeOffs) shouldBe negativeOffs
+    roundTrip(zoned)        shouldBe zoned
+    roundTrip(winter)       shouldBe winter
+    roundTrip(java.time.ZonedDateTime.ofInstant(offset.toInstant, offset.getOffset)) shouldBe
+      java.time.ZonedDateTime.ofInstant(offset.toInstant, offset.getOffset)
+    roundTrip(micros.toLocalDateTime) shouldBe micros.toLocalDateTime
+    roundTrip(micros)       shouldBe micros
+    roundTrip(early)        shouldBe early
+    roundTrip(timeMillis)   shouldBe timeMillis
+    roundTrip(localNanos)   shouldBe localNanos
+    roundTrip(oneSecond)    shouldBe oneSecond
+    roundTrip(threeSeconds) shouldBe threeSeconds
   }
 
   it should "chunk strings according to buffer size when serializing to cbor" in {
