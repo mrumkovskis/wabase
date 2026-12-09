@@ -210,6 +210,23 @@ class CmdOpsSpecs extends FlatSpec with Matchers with TestQuereaseInitializer {
     } finally file.delete()
   }
 
+  it should "report failure with stderr read so far when stderr is held open by descendant" in {
+    val file = java.io.File.createTempFile("cmd-ops-specs", ".pid")
+    try {
+      val (e, time) = timed(intercept[CmdException](
+        output("cmd_fail_stderr_held", Map("file" -> file.getAbsolutePath))))
+      e.getMessage should include ("exit code 3")
+      e.getMessage should include ("stderr: oops")
+      time should be >= 1000L // reference.conf app.cmd.stderr-drain-timeout = 1s
+      time should be < 5000L
+    } finally {
+      scala.util.Try(new String(java.nio.file.Files.readAllBytes(file.toPath)).trim.toLong).toOption
+        .flatMap(pid => { val h = java.lang.ProcessHandle.of(pid); if (h.isPresent) Some(h.get) else None })
+        .foreach(_.destroyForcibly())
+      file.delete()
+    }
+  }
+
   it should "report pipeline stage and skip split utf-8 character of stderr tail" in {
     val e = intercept[CmdException](output("cmd_pipeline_stage_fail"))
     e.getMessage should include ("Command 'awk' (stage 2 of 2) failed - exit code 4")

@@ -12,7 +12,7 @@ import org.wabase.AppMetadata.Action
 import org.wabase.AppQuerease.{ActionContext, Scope}
 
 import java.io.{File, IOException}
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.concurrent.duration.{DurationLong, FiniteDuration}
 import scala.concurrent.{Future, Promise}
 import scala.jdk.CollectionConverters._
@@ -24,8 +24,16 @@ import scala.util.control.NonFatal
   * result is rendered (as for `to file`, `http` body) and streamed to the first process stdin, last process stdout
   * is returned as [[HttpEntityResult]] stream with `content_type` (default `application/octet-stream`).
   * Stream fails if any process exits with non zero code (like shell `pipefail`) or is killed on timeout, error
-  * message contains stderr tail of failed process. stderr is written to temp file, stdin and stdout are streamed
-  * on `app.cmd.io-dispatcher`. Processes are killed with SIGTERM and after [[cmdKillGracePeriod]] with SIGKILL.
+  * message contains stderr tail of failed process. stdin, stdout and stderr of each process are streamed on
+  * `app.cmd.io-dispatcher`, last [[AppQuereaseCmdOps.StderrTailSize]] bytes of stderr are kept in memory.
+  * Processes are killed with SIGTERM and after [[cmdKillGracePeriod]] with SIGKILL.
+  *
+  * stderr pipe may be held open by a descendant of exited process (e.g. `sh -c 'daemon > /dev/null &'`).
+  * Failure is then reported after [[cmdStderrDrainTimeout]] with stderr read so far. On success and on failure
+  * stderr reader thread stays blocked until the descendant exits or closes the pipe - it cannot be released, so
+  * commands leaving background processes should redirect their stderr (and stdout, which otherwise is not
+  * completed until then), e.g. `daemon > /dev/null 2>&1 &`. Each pipe held this way pins one
+  * `app.cmd.io-dispatcher` thread.
   */
 trait AppQuereaseCmdOps { this: AppQuerease =>
   import AppQuereaseCmdOps._
@@ -34,6 +42,11 @@ trait AppQuereaseCmdOps { this: AppQuerease =>
     * Configuration key `app.cmd.kill-grace-period`. */
   protected lazy val cmdKillGracePeriod: FiniteDuration =
     config.getDuration("app.cmd.kill-grace-period").toNanos.nanos
+
+  /** Max time to wait for stderr end of failed process before its tail is reported - pipe may be held open by
+    * process descendants. Configuration key `app.cmd.stderr-drain-timeout`. */
+  protected lazy val cmdStderrDrainTimeout: FiniteDuration =
+    config.getDuration("app.cmd.stderr-drain-timeout").toNanos.nanos
 
   protected def doCmds(
     op: Action.Cmds,
@@ -48,14 +61,7 @@ trait AppQuereaseCmdOps { this: AppQuerease =>
       val res = r.withParams(bindVars)
       (op.pipeline.map(cmdParams(_, res)), outputContentType(op.contentType, res))
     })
-    // stderr goes to temp files - no thread is needed to drain it, tail is read after process exit
-    val stderrFiles = cmds.map(_ => File.createTempFile("wabase-cmd-", ".stderr"))
-    def deleteStderrFiles(): Unit = stderrFiles.foreach(_.delete())
-    val processes =
-      try ProcessBuilder.startPipeline(cmds.zip(stderrFiles).map { case (c, f) =>
-        processBuilder(c).redirectError(f)
-      }.asJava).asScala.toList
-      catch { case NonFatal(e) => deleteStderrFiles(); throw e }
+    val processes = ProcessBuilder.startPipeline(cmds.map(processBuilder).asJava).asScala.toList
     // set before processes are killed - stdout read may then fail with "Stream closed" instead of EOF
     val killed = new AtomicBoolean(false)
     // per process - signal sent while process was alive, process fails regardless of its exit code
@@ -72,6 +78,26 @@ trait AppQuereaseCmdOps { this: AppQuerease =>
     def destroyAll(): Unit = processes.indices.foreach(destroy)
 
     try {
+      // stderr is drained from process start (process blocks when pipe buffer is full), tail is kept in reference -
+      // it is available on read failure and when end of stream is not reached (pipe held open by descendant)
+      val stderrs = processes.map { p =>
+        val tail = new AtomicReference(ByteString.empty) // single writer
+        val done = StreamConverters.fromInputStream(() => p.getErrorStream).withAttributes(ioDispatcher)
+          .runForeach(b => tail.set((tail.get ++ b).takeRight(StderrTailSize)))
+          .recover { case NonFatal(e) =>
+            qr.logger.debug(s"cmd stderr read failed: ${e.getMessage}")
+            Done
+          }
+        (tail, done)
+      }
+      def stderrTail(i: Int): Future[String] = {
+        val (tail, done) = stderrs(i)
+        val timeout = Promise[Done]()
+        val t = as.scheduler.scheduleOnce(cmdStderrDrainTimeout)(timeout.trySuccess(Done))
+        Future.firstCompletedOf(List(done, timeout.future))
+          .map { _ => t.cancel(); decodeTail(tail.get) }
+      }
+
       val first = processes.head
       val last = processes.last
 
@@ -109,27 +135,28 @@ trait AppQuereaseCmdOps { this: AppQuerease =>
             throw causes(e).collectFirst { case i: CmdInputException => i.getCause }.getOrElse(e)
         }
 
-      val completion: Future[Done] = (for {
+      val completion: Future[Done] = for {
         _      <- stdinDone
         codes  <- exitCodes
-      } yield {
         // killed process fails even if it handled SIGTERM and exited with 0 - its output may be incomplete.
         // Deliberately also a process which exited by itself with 0 just when it was signaled (isAlive checked).
-        val failed = cmds.indices.filter(i => codes(i) != 0 || signaled(i).get)
+        failed  = cmds.indices.filter(i => codes(i) != 0 || signaled(i).get).toList
+        tails  <- Future.sequence(failed.map(stderrTail))
+      } yield {
         if (failed.nonEmpty) {
           failed.foreach(i => qr.logger.debug(s"Failed command arguments: ${cmds(i).argv.mkString(" ")}"))
-          throw new CmdException(failed.map { i =>
+          throw new CmdException(failed.zip(tails).map { case (i, tail) =>
             val reason =
               if (timedOut(i).get) s"killed after timeout ${cmds(i).timeout.toCoarsest}"
               else if (signaled(i).get) "killed"
               else s"exit code ${codes(i)}"
             // program name only - arguments may contain secrets
             val stage = if (cmds.size > 1) s" (stage ${i + 1} of ${cmds.size})" else ""
-            s"Command '${cmds(i).argv.head}'$stage failed - $reason, stderr: ${stderrTail(stderrFiles(i))}"
+            s"Command '${cmds(i).argv.head}'$stage failed - $reason, stderr: $tail"
           }.mkString("\n"))
         }
         Done
-      }).andThen { case _ => deleteStderrFiles() }
+      }
 
       // output not consumed (e.g. action failed after cmd operation, request timed out) - kill the pipeline
       val materialized = new AtomicBoolean(false)
@@ -161,7 +188,6 @@ trait AppQuereaseCmdOps { this: AppQuerease =>
     } catch {
       case NonFatal(e) =>
         destroyAll()
-        deleteStderrFiles()
         throw e
     }
   }
@@ -212,7 +238,7 @@ object AppQuereaseCmdOps {
   /** Failure of `from` operation result stream, distinguished from stdin write failure */
   private class CmdInputException(cause: Throwable) extends RuntimeException(cause.getMessage, cause)
 
-  /** Dispatcher of stdin, stdout streams, see reference.conf `app.cmd.io-dispatcher` */
+  /** Dispatcher of stdin, stdout and stderr streams, see reference.conf `app.cmd.io-dispatcher` */
   private val ioDispatcher = ActorAttributes.dispatcher("app.cmd.io-dispatcher")
 
   /** Kills process and its descendants (e.g. commands started by `sh -c`), which would otherwise keep
@@ -236,19 +262,9 @@ object AppQuereaseCmdOps {
       }
     }
 
-  private def stderrTail(f: File): String = {
-    val raf = new java.io.RandomAccessFile(f, "r")
-    try {
-      val len = math.min(raf.length, StderrTailSize.toLong).toInt
-      val bytes = new Array[Byte](len)
-      raf.seek(raf.length - len)
-      raf.readFully(bytes)
-      // tail may start in the middle of utf-8 character - skip its continuation bytes
-      val start = bytes.indexWhere(b => (b & 0xC0) != 0x80) match { case -1 => bytes.length case i => i }
-      new String(bytes, start, bytes.length - start, java.nio.charset.StandardCharsets.UTF_8).trim
-    } catch { case NonFatal(e) => s"<stderr not available: ${e.getMessage}>" }
-    finally raf.close()
-  }
+  /** tail may start in the middle of utf-8 character - its continuation bytes are skipped */
+  private def decodeTail(tail: ByteString): String =
+    tail.dropWhile(b => (b & 0xC0) == 0x80).utf8String.trim
 
   private def causes(e: Throwable): Iterator[Throwable] = Iterator.iterate(e)(_.getCause).takeWhile(_ != null)
 

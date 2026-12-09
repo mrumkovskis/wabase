@@ -127,3 +127,11 @@ name: cmd_pipeline_stage_fail
 get:   # stderr of 2-byte utf-8 characters and newline - tail starts in the middle of a character
 - |-
   cmd 'true' |> cmd {'awk', 'BEGIN { for (i = 0; i < 10000; i++) printf "\304\201" > "/dev/stderr"; print "" > "/dev/stderr"; exit 4 }'}
+
+
+name: cmd_fail_stderr_held
+fields:
+- file
+get:   # background child holds stderr open after sh exits (stdout redirected - stdout ends with sh)
+- |-
+  cmd {'sh', '-c', 'sleep 30 > /dev/null & echo $! > "$0"; echo oops >&2; exit 3', :file}
