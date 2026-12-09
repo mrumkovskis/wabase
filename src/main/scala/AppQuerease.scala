@@ -2058,12 +2058,7 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
   /** Fallback for [[strictEntityTimeout]] when there is no request or its timeout is infinite.
     * Configuration key `app.strict-entity-timeout`, as for request entity in `WabaseService.strictEntityTimeout`. */
   protected lazy val strictEntityTimeoutFallback: FiniteDuration =
-    config.getString("app.strict-entity-timeout").trim.toLowerCase match {
-      // default is pekko.http.server.idle-timeout which can be infinite, entity timeout must be finite
-      case "infinite" | "inf" | "off" => AppQuerease.InfiniteStrictEntityTimeout
-      case _ => FiniteDuration(config.getDuration("app.strict-entity-timeout").toNanos,
-        java.util.concurrent.TimeUnit.NANOSECONDS)
-    }
+    AppQuerease.strictEntityTimeoutFromConfig(config)
 
   /** Timeout for making result entity strict (e.g. `http`, `cmd` output assigned to variable) - current request
     * timeout from `Timeout-Access` header if it is finite, otherwise [[strictEntityTimeoutFallback]]. */
@@ -2302,6 +2297,17 @@ object DefaultAppQuereaseIo extends AppQuereaseIo[Dto](DefaultAppQuerease)
 object AppQuerease {
   /** Used for infinite `app.strict-entity-timeout` - practically no timeout, within pekko scheduler limits */
   val InfiniteStrictEntityTimeout: FiniteDuration = FiniteDuration(100, java.util.concurrent.TimeUnit.DAYS)
+
+  /** `app.strict-entity-timeout` - fallback timeout for making request or result entity strict.
+    * Default is `pekko.http.server.idle-timeout` which can be infinite, entity timeout must be finite,
+    * so `infinite` (`inf`, `off`) is [[InfiniteStrictEntityTimeout]]. */
+  def strictEntityTimeoutFromConfig(config: com.typesafe.config.Config): FiniteDuration = {
+    val path = "app.strict-entity-timeout"
+    config.getString(path).trim.toLowerCase match {
+      case "infinite" | "inf" | "off" => InfiniteStrictEntityTimeout
+      case _ => FiniteDuration(config.getDuration(path).toNanos, java.util.concurrent.TimeUnit.NANOSECONDS)
+    }
+  }
 
   /** Matched view API path (without key) for the current request; used for redirects/Location. */
   val ViewApiPathAttribute: AttributeKey[Uri.Path] = AttributeKey[Uri.Path]("wabase-view-api-path")

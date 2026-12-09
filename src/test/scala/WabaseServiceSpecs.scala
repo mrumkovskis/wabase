@@ -420,6 +420,18 @@ class WabaseServiceSpecs extends AnyFlatSpec with Matchers {
     WabaseService.strictEntityTimeout(updated) shouldBe 45.seconds
   }
 
+  it should "resolve strict entity timeout fallback from config" in {
+    import com.typesafe.config.ConfigFactory
+    import scala.concurrent.duration._
+    def fallback(value: String) =
+      AppQuerease.strictEntityTimeoutFromConfig(ConfigFactory.parseString(s"app.strict-entity-timeout = $value"))
+    fallback("15s") shouldBe 15.seconds
+    fallback("500 ms") shouldBe 500.millis
+    Seq("infinite", "inf", "off", " Infinite ").foreach { v =>
+      fallback(s""""$v"""") shouldBe AppQuerease.InfiniteStrictEntityTimeout
+    }
+  }
+
   it should "make request entity strict and decode body" in {
     import org.apache.pekko.http.scaladsl.model.{ContentTypes, EntityStreamSizeException, FormData}
     import org.apache.pekko.stream.scaladsl.Source

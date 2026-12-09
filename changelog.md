@@ -30,6 +30,11 @@ Before, the limit was 1 second. `app.strict-entity-timeout` can be `infinite` fo
 days, `AppQuerease.InfiniteStrictEntityTimeout`). `AppQuerease.strictEntityTimeout` and
 `strictEntityTimeoutFallback` can be overridden.
 
+Fixed: request bodies read into memory (e.g. for `:__body`) failed with a configuration error when
+`app.strict-entity-timeout` was `infinite` - its default when `pekko.http.server.idle-timeout` is infinite.
+`WabaseService.StrictEntityTimeoutFallback` now uses `AppQuerease.strictEntityTimeoutFromConfig`, the same
+rule as result entities: `infinite`, `inf`, `off` mean 100 days.
+
 XLSX export. `Accept: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
 streams a transitional workbook (`XlsxStreamer`): one ZIP entry per worksheet, inline
 strings, Excel date serials (`N1` / `N2`). `application/vnd.ms-excel` stays SpreadsheetML 2003.

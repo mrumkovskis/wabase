@@ -340,9 +340,9 @@ object WabaseService extends Loggable {
   }
 
   /** Fallback for [[strictEntityTimeout]] when request has no `Timeout-Access` header
-    * (`pekko.http.server.request-timeout` is infinite). Configuration key `app.strict-entity-timeout`. */
-  lazy val StrictEntityTimeoutFallback: FiniteDuration =
-    FiniteDuration(config.getDuration("app.strict-entity-timeout").toNanos, java.util.concurrent.TimeUnit.NANOSECONDS)
+    * (`pekko.http.server.request-timeout` is infinite). Configuration key `app.strict-entity-timeout`,
+    * see [[AppQuerease.strictEntityTimeoutFromConfig]]. */
+  lazy val StrictEntityTimeoutFallback: FiniteDuration = AppQuerease.strictEntityTimeoutFromConfig(config)
 
   /** Timeout for making request entity strict - current request timeout from `Timeout-Access` header
     * (reflects updates by `withReqTimeout`, `withViewReqTimeout`) if it is finite, otherwise [[StrictEntityTimeoutFallback]]. */
