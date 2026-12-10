@@ -5,8 +5,9 @@ import org.scalatest.matchers.should.Matchers
 import org.wabase.AppMetadata.Action
 import org.wabase.AppMetadata.Action.{Conf, Op, StringConf, Template, Tresql, Unique}
 
-import java.io.InputStream
+import java.io.{ByteArrayInputStream, InputStream}
 import java.nio.charset.StandardCharsets
+import java.util.zip.ZipInputStream
 
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContext.Implicits.global
@@ -116,9 +117,28 @@ class TemplateOpParserSpecs extends FlatSpec with Matchers {
       30.seconds).asInstanceOf[FileTemplateResult]
     pdf.contentType shouldBe "application/pdf"
     pdf.content.take(5).map(_.toChar).mkString shouldBe "%PDF-"
+    val docx = Await.result(
+      TemplateConverters.convert("docx", StringTemplateResult("<p>Hi<br>there</p>")),
+      30.seconds).asInstanceOf[FileTemplateResult]
+    docx.contentType shouldBe "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    documentXml(docx.content) should include ("Hi")
+    documentXml(docx.content) should include ("there")
+    documentXml(Await.result(
+      TemplateConverters.convert("docx", StringTemplateResult("Hello")),
+      30.seconds).asInstanceOf[FileTemplateResult].content) should include ("Hello")
     intercept[RuntimeException] {
       TemplateConverters.convert("missing", StringTemplateResult("x"))
     }.getMessage should include ("not configured")
+  }
+
+  private def documentXml(docx: Array[Byte]): String = {
+    val zip = new ZipInputStream(new ByteArrayInputStream(docx))
+    try {
+      Iterator.continually(zip.getNextEntry).takeWhile(_ != null)
+        .find(_.getName == "word/document.xml")
+        .map(_ => new String(zip.readAllBytes(), StandardCharsets.UTF_8))
+        .getOrElse(fail("word/document.xml missing"))
+    } finally zip.close()
   }
 }
 

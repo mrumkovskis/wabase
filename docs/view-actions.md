@@ -1033,7 +1033,14 @@ A `byte[]` and an `InputStream` are the UTF-8 text of a string result, or the by
 result. Each of these values is built only when the function declares that parameter.
 It returns a `String`, a `byte[]`, a `TemplateResult`, or a `Future` of
 one of those. A `byte[]` result is a file. Its content type comes from the converter name
-(`pdf` is `application/pdf`).
+(`pdf` is `application/pdf`, `docx` is
+`application/vnd.openxmlformats-officedocument.wordprocessingml.document`).
+
+`pdf` and `docx` are built in. `pdf` needs the optional dependency `flying-saucer-pdf`.
+`docx` (`org.wabase.ToDocxConverter.convert`) turns the rendered HTML, XHTML, or other text
+into a Word document. It needs the optional dependencies `docx4j-ImportXHTML-core`,
+`docx4j-JAXB-ReferenceImpl`, and `jsoup`. A `data:` image is included. A stylesheet, image,
+or font referenced by an `http` or `file` URL is not fetched.
 
 Example:
 
@@ -1043,6 +1050,7 @@ template body='Subject for {{name}}!'
 template name='hello.txt' target_name='file name'
 template body=(file {:template_file.id, :template_file.sha_256}) {:name name, 'delete' action}
 template body='<html><body><p>{{name}}</p></body></html>' target_name='out.pdf' using pdf
+template body='<html><body><p>{{name}}</p></body></html>' target_name='out.docx' using docx
 template body='Hello {{name}}!' using upper
 template body='Hello {{name}}!' using='pdf' data={:name name}
 template body='Hello {{name}}!' using=coalesce(:format, 'pdf')

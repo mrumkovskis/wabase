@@ -89,6 +89,10 @@ lazy val commonSettings = Seq(
       "io.github.samueleresca"     %% "pekko-quartz-scheduler"% "1.3.0-pekko-1.1.x" % Optional,
       "io.swagger.core.v3"          % "swagger-jaxrs2-jakarta"% "2.2.56"            % Optional,
       "org.xhtmlrenderer"           % "flying-saucer-pdf"     % "9.5.2"             % Optional,
+      // HTML/XHTML to DOCX. ImportXHTML is LGPL (openhtmltopdf). JAXB reference impl and jsoup go with it.
+      "org.docx4j"                  % "docx4j-ImportXHTML-core" % "17.3.8"          % Optional,
+      "org.docx4j"                  % "docx4j-JAXB-ReferenceImpl" % "17.3.8"        % Optional,
+      "org.jsoup"                   % "jsoup"                 % "1.24.1"            % Optional,
       "org.simplejavamail"          % "simple-java-mail"      % "9.3.10"            % Optional,
       "org.graalvm.js"              % "js"                    % "22.3.5"            % Optional,
       "org.graalvm.js"              % "js-scriptengine"       % "22.3.5"            % Optional,
