@@ -217,7 +217,7 @@ class CmdOpsSpecs extends FlatSpec with Matchers with TestQuereaseInitializer {
         output("cmd_fail_stderr_held", Map("file" -> file.getAbsolutePath))))
       e.getMessage should include ("exit code 3")
       e.getMessage should include ("stderr: oops")
-      time should be >= 1000L // reference.conf app.cmd.stderr-drain-timeout = 1s
+      time should be >= 1500L // sleep 0.5s + reference.conf app.cmd.stderr-drain-timeout = 1s
       time should be < 5000L
     } finally {
       scala.util.Try(new String(java.nio.file.Files.readAllBytes(file.toPath)).trim.toLong).toOption
