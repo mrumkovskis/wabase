@@ -5,6 +5,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+Template action accepts an optional `using <converter name>` clause. The keyword is the last
+clause; `using=<converter name>` places it among named arguments. The clause is an operation
+evaluated to a converter name. A quoted string, an unquoted identifier (`pdf`) or a hyphenated
+word (`to-pdf`) is the name itself. The name selects a function from
+`app.template.converters.<name>` (built-in `pdf` is `org.wabase.ToPdfConverter.convert`), which
+converts the rendered template. The function may take that template as a `String`, a `byte[]`,
+an `InputStream`, or a `TemplateResult`. Documented in `docs/view-actions.md`. Since `Action.Template` has
+a new field, previously generated querease action cache (`querease-action-cache.cbor`) must be
+regenerated.
+
 View actions support a `cmd` operation that runs external commands without a shell. The command is a tresql
 row of program and arguments, e.g. `cmd {'ls', '-l', :dir}`. Commands can be piped with `|>`. `env` sets or
 removes (`null` value) environment variables, given as name, value column pairs. `wd` sets the working

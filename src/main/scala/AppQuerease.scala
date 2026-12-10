@@ -1377,40 +1377,59 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
     val targetName = Option(op.targetNameTresql)
       .map(t => useResourcesConnOrEvaluator(resources,
         res => Query(t.tresql)(res.withParams(scope.toBindeableMap(env))).unique[String]))
-    def template(res: Any): Future[String] = res match {
+    // Renderer sees a null target name when `using` is set, so a name such as `out.pdf`
+    // stays a file name. The converter receives the rendered text; `target_name` is applied after.
+    val renderTargetName = if (op.converter == null) targetName.orNull else null
+    def textOf(res: Any): Future[String] = res match {
+      case StringResult(v) => Future.successful(v)
+      case ConfResult(_, v) => Future.successful(if (v == null) null else String.valueOf(v))
+      case r: TresqlSingleRowResult => Future.successful(r.map { row =>
+        val v = row(0)
+        if (v == null) null else String.valueOf(v)
+      })
+      case tr: TemplateResult => Future.successful(tr.contentString)
       case TresqlResult(r) => Future.successful(r.unique[String])
-      case HttpResult(resp, _) => template(resp)
-      case fr: FileResult => template(fileHttpEntity(fr))
-      case Some(ent) => template(ent)
-      case ent: HttpEntity => template(ent.dataBytes)
-      case HttpEntityResult(ent, _) => template(ent)
+      case HttpResult(resp, _) => textOf(resp)
+      case fr: FileResult => textOf(fileHttpEntity(fr))
+      case Some(ent) => textOf(ent)
+      case ent: HttpEntity => textOf(ent.dataBytes)
+      case HttpEntityResult(ent, _) => textOf(ent)
       case src: Source[ByteString@unchecked, _] => src.runFold(ByteString.empty)( _ ++ _).map(_.utf8String)
       case x => sys.error(s"Cannot extract template source string from $x")
     }
-    def doTemplate(template: String) =
+    def render(template: String): Future[TemplateResult] =
       if (op.dataOp == null) {
-        templateEngine(template, byNameTemplate, scope.toBindeableMap(env), targetName.orNull)
+        templateEngine(template, byNameTemplate, scope.toBindeableMap(env), renderTargetName)
       } else {
         doActionOp(op.dataOp, scope, context)
           .flatMap(dataForNextStep(_, context, false))
           .flatMap {
-            case m: Map[String@unchecked, _] => templateEngine(template, byNameTemplate, m, targetName.orNull)
-            case s: Seq[Map[String, _]@unchecked] => templateEngine(template, byNameTemplate, s, targetName.orNull)
-            case NoResult => templateEngine(template, byNameTemplate, Map.empty, targetName.orNull)
+            case m: Map[String@unchecked, _] => templateEngine(template, byNameTemplate, m, renderTargetName)
+            case s: Seq[Map[String, _]@unchecked] => templateEngine(template, byNameTemplate, s, renderTargetName)
+            case NoResult => templateEngine(template, byNameTemplate, Map.empty, renderTargetName)
             case x =>
               val className = Option(x).map(_.getClass.getName).orNull
               sys.error(s"Unexpected template data class: $className. Expecting Map[String, _] or Seq[_]")
           }
       }
+    def applyTargetName(res: TemplateResult): TemplateResult =
+      targetName.map { filename => res match {
+        case ft: FileTemplateResult => ft.copy(filename = filename)
+        case StringTemplateResult(r) => FileTemplateResult(
+          filename, ContentTypes.`text/plain(UTF-8)`.toString, r.getBytes("UTF8"))
+      }}.getOrElse(res)
+    def convert(res: TemplateResult): Future[TemplateResult] =
+      if (op.converter == null) Future.successful(res)
+      else doActionOp(op.converter, scope, context).flatMap(textOf).flatMap { raw =>
+        val name = if (raw == null) null else raw.trim
+        if (name == null || name.isEmpty) sys.error("Template converter name is null")
+        TemplateConverters.convert(name, res)
+      }
     for {
-      template  <- doActionOp(Option(op.body).getOrElse(op.name), scope, context) flatMap template
-      res       <- doTemplate(template)
-    } yield
-        targetName.map { filename => res match {
-          case ft: FileTemplateResult => ft.copy(filename = filename)
-          case StringTemplateResult(r) => FileTemplateResult(
-            filename, ContentTypes.`text/plain(UTF-8)`.toString, r.getBytes("UTF8"))
-        }}.getOrElse(res)
+      template  <- doActionOp(Option(op.body).getOrElse(op.name), scope, context) flatMap textOf
+      rendered  <- render(template)
+      converted <- convert(rendered)
+    } yield applyTargetName(converted)
   }
 
   protected def doEmail(

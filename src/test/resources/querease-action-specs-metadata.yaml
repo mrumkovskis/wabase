@@ -1401,6 +1401,24 @@ delete:
 - template body=(file {:template_file.id, :template_file.sha_256}) data={:name name, 'delete' action}
 
 
+name: template_conv_test
+api: get, list, insert, update, delete
+decoder: none
+fields:
+- name
+- kind
+get:
+- template body='Hello {{name}}!' using upper
+list:
+- template body='Hello {{name}}!' using 'upper'
+insert:
+- template body='Hello {{name}}!' using coalesce(:kind, 'upper')
+update:
+- template body='<html><body><p>{{name}}</p></body></html>' target_name='out.pdf' using pdf
+delete:
+- template body='Hi {{name}}' using missing
+
+
 name: email_test1
 api: get, insert
 fields:

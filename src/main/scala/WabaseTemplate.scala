@@ -1,6 +1,7 @@
 package org.wabase
 
 import org.apache.pekko.actor.ActorSystem
+import org.apache.pekko.http.scaladsl.model.{ContentType, HttpCharsets, MediaType, MediaTypes}
 import org.apache.pekko.stream.scaladsl.{FileIO, StreamConverters}
 import org.apache.pekko.util.ByteString
 import com.samskivert.mustache.{Mustache, Template}
@@ -213,14 +214,73 @@ class MustacheAndPdfTemplateRenderer extends MustacheTemplateRenderer {
     Future.successful {
       val s = super.render(templateName, template, data)
       if (templateName != null && templateName.endsWith(".pdf")) {
-        val baos = new ByteArrayOutputStream
-        PdfRenderer.render(s, baos)
-        FileTemplateResult(templateName, "application/pdf", baos.toByteArray)
+        FileTemplateResult(templateName, "application/pdf", ToPdfConverter.convert(s))
       } else {
         StringTemplateResult(s)
       }
     }
   }
+}
+
+object ToPdfConverter {
+  def convert(s: String): Array[Byte] = {
+    val baos = new ByteArrayOutputStream
+    PdfRenderer.render(s, baos)
+    baos.toByteArray
+  }
+}
+
+/** Invokes `app.template.converters.<name>` on a rendered template. */
+private[wabase] object TemplateConverters {
+  val ConvertersParam = "app.template.converters"
+
+  def convert(name: String, result: TemplateResult)(implicit ec: ExecutionContext): Future[TemplateResult] = {
+    val converterName = Option(name).map(_.trim).filter(_.nonEmpty)
+      .getOrElse(sys.error("Template converter name is null"))
+    val fn = functionName(converterName)
+    // Built only when the converter function declares the matching parameter.
+    lazy val text = result.contentString
+    lazy val bytes = result match {
+      case StringTemplateResult(s) => s.getBytes(StandardCharsets.UTF_8)
+      case FileTemplateResult(_, _, content) => content
+    }
+    lazy val filename = result match {
+      case f: FileTemplateResult => f.filename
+      case _ => null
+    }
+    val invoked = invokeFunction(fn, Seq(
+      (classOf[String], () => text),
+      (classOf[Array[Byte]], () => bytes),
+      (classOf[InputStream], () => new ByteArrayInputStream(bytes)),
+      (classOf[TemplateResult], () => result),
+      (classOf[ExecutionContext], () => ec),
+    ))
+    def wrap(v: Any): TemplateResult = v match {
+      case r: TemplateResult => r
+      case s: String => StringTemplateResult(s)
+      case b: Array[Byte] => FileTemplateResult(filename, contentTypeOf(converterName), b)
+      case null => sys.error(s"Template converter '$converterName' returned null")
+      case x => sys.error(s"Template converter '$converterName' returned ${x.getClass.getName}")
+    }
+    invoked match {
+      case f: Future[_] => f.asInstanceOf[Future[Any]].map(wrap)
+      case other => Future.successful(wrap(other))
+    }
+  }
+
+  private def functionName(name: String): String = {
+    if (!config.hasPath(ConvertersParam) || !config.getConfig(ConvertersParam).hasPath(name))
+      sys.error(s"Template converter '$name' is not configured ($ConvertersParam.$name)")
+    config.getConfig(ConvertersParam).getString(name)
+  }
+
+  /** Content type of a `byte[]` converter result. `pdf` is `application/pdf`. */
+  private def contentTypeOf(name: String): String =
+    MediaTypes.forExtension(name) match {
+      case b: MediaType.Binary => ContentType(b).toString
+      case f: MediaType.WithFixedCharset => ContentType(f).toString
+      case o: MediaType.WithOpenCharset => ContentType(o, HttpCharsets.`UTF-8`).toString
+    }
 }
 
 object PdfRenderer {

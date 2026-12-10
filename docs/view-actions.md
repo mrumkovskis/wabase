@@ -1008,7 +1008,7 @@ to file ({ 'a@a.a' 'to', 'Hannah' name }) content_type = 'text/csv; charset=UTF-
 ### Template processing
 
 ```
-template (body | name) = <expression> [[data = ] <expression>] [[target_name = ] <tresql>]
+template (body | name) = <expression> [[data = ] <expression>] [[target_name = ] <tresql>] [using <converter name>]
 ```
 
 Exactly one of `body` (template body) or `name` (template name resolved by the template
@@ -1016,6 +1016,24 @@ loader, see `template` section in `reference.conf`) must be specified. Since it 
 told by position which one is meant, the first argument must always be named. `data` and
 `target_name` can be passed by position or by name, see [named arguments](#named-arguments).
 `target_name` is the file name of the result, for example the email attachment file name.
+It is applied to the result after conversion.
+
+`using` is optional. It is an operation evaluated to a converter name. A quoted string
+(`'pdf'`, `"pdf"`), an unquoted identifier (`pdf`) and a hyphenated word (`to-pdf`) are
+that name. A bind variable (`:format`), a function call (`coalesce(:format, 'pdf')`) or
+any other operation evaluates to the name. Parentheses hold an operation that would
+otherwise end at the next argument, for example `(conf string app.export.format)`.
+
+The keyword is the last clause. Among named arguments, write `using=<converter name>`.
+
+The name selects `app.template.converters.<name>`. The value is a function (`class.method`).
+The function receives the rendered template as a `String`, a `byte[]`, an `InputStream`,
+or a `TemplateResult`, and may take an `ExecutionContext`. A `String` is the template text.
+A `byte[]` and an `InputStream` are the UTF-8 text of a string result, or the bytes of a file
+result. Each of these values is built only when the function declares that parameter.
+It returns a `String`, a `byte[]`, a `TemplateResult`, or a `Future` of
+one of those. A `byte[]` result is a file. Its content type comes from the converter name
+(`pdf` is `application/pdf`).
 
 Example:
 
@@ -1024,6 +1042,12 @@ template body='Hello {{name}} in {{action}}!' target_name='file name' data={:nam
 template body='Subject for {{name}}!'
 template name='hello.txt' target_name='file name'
 template body=(file {:template_file.id, :template_file.sha_256}) {:name name, 'delete' action}
+template body='<html><body><p>{{name}}</p></body></html>' target_name='out.pdf' using pdf
+template body='Hello {{name}}!' using upper
+template body='Hello {{name}}!' using='pdf' data={:name name}
+template body='Hello {{name}}!' using=coalesce(:format, 'pdf')
+template name='hello.txt' using :format
+template body='Hello {{name}}!' using (conf string app.export.format)
 ```
 
 ### email

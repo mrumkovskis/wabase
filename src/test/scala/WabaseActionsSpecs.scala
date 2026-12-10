@@ -1453,6 +1453,33 @@ class WabaseActionsSpecs extends AsyncFlatSpec with Matchers with TestQuereaseIn
     } yield t5
   }
 
+  it should "convert template" in {
+    for {
+      t1 <-
+        doAction("get", "template_conv_test", Map("name" -> "Dzidzis"))
+          .map(_ shouldBe StringTemplateResult("HELLO DZIDZIS!"))
+      t2 <-
+        doAction("list", "template_conv_test", Map("name" -> "Anne"))
+          .map(_ shouldBe StringTemplateResult("HELLO ANNE!"))
+      t3 <-
+        doAction("insert", "template_conv_test", Map("name" -> "Boris", "kind" -> "upper"))
+          .map(_ shouldBe StringTemplateResult("HELLO BORIS!"))
+      t4 <-
+        doAction("update", "template_conv_test", Map("name" -> "Dzidzis"))
+          .map { r =>
+            r shouldBe a [FileTemplateResult]
+            val fa = r.asInstanceOf[FileTemplateResult]
+            fa.filename shouldBe "out.pdf"
+            fa.contentType shouldBe "application/pdf"
+            fa.content.take(5).map(_.toChar).mkString shouldBe "%PDF-"
+          }
+      t5 <-
+        recoverToExceptionIf[RuntimeException](
+          doAction("delete", "template_conv_test", Map("name" -> "Migel"))
+        ).map(_.getMessage should include ("not configured"))
+    } yield t5
+  }
+
   it should "send email" in {
     for {
       t1 <-
