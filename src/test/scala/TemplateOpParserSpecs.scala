@@ -117,6 +117,8 @@ class TemplateOpParserSpecs extends FlatSpec with Matchers {
     TemplateConverters.resolve("test.pdf", accept("*/*")) shouldBe "pdf"
     TemplateConverters.resolve("test.html", accept("application/*")) shouldBe "identity"
     TemplateConverters.resolve("test.pdf", accept("text/html")) shouldBe "pdf"
+    TemplateConverters.resolve("page.html", null) shouldBe "identity"
+    TemplateConverters.resolve("page.html", accept("text/html, application/pdf")) shouldBe "pdf"
     TemplateConverters.resolve("noext", accept("text/html")) shouldBe "identity"
     TemplateConverters.resolve("test.html", accept(
       "application/pdf;q=0.2, application/vnd.openxmlformats-officedocument.wordprocessingml.document")) shouldBe "docx"

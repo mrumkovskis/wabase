@@ -286,12 +286,12 @@ private[wabase] object TemplateConverters {
   private def isConcrete(range: MediaRange): Boolean =
     !range.isWildcard && range.value.indexOf('*') < 0
 
-  /** Configured converters whose name is a known file extension, in configuration order. */
+  /** Configured converters whose name is a known file extension, in configuration order. A null value is omitted. */
   private def negotiableConverters: Seq[(String, MediaType)] =
     if (!config.hasPath(ConvertersParam)) Nil
     else config.getConfig(ConvertersParam).root().entrySet().asScala.toSeq.flatMap { entry =>
       val name = entry.getKey
-      if (name == Identity) None
+      if (name == Identity || !converterConfigured(name)) None
       else MediaTypes.forExtensionOption(name).map(name -> _)
     }
 
