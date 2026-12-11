@@ -7,16 +7,9 @@ import org.apache.pekko.stream.scaladsl.{FileIO, StreamConverters}
 import org.apache.pekko.util.ByteString
 import com.samskivert.mustache.{Mustache, Template}
 import org.tresql.SimpleCacheBase
-import org.docx4j.convert.in.xhtml.XHTMLImporterImpl
-import org.docx4j.openpackaging.packages.WordprocessingMLPackage
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Document.OutputSettings.Syntax
-import org.jsoup.nodes.Entities.EscapeMode
-import org.xhtmlrenderer.pdf.{ITextOutputDevice, ITextRenderer, ITextUserAgent}
-import org.xhtmlrenderer.util.{FontUtil, ImageUtil}
 
-import java.io.{ByteArrayInputStream, ByteArrayOutputStream, InputStream, OutputStream}
-import java.net.{URI, URLDecoder}
+import java.io.{ByteArrayInputStream, InputStream}
+import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.util.Locale
@@ -216,36 +209,6 @@ class MustacheTemplateRenderer extends WabaseTemplateRenderer {
   }
 }
 
-object ToPdfConverter {
-  def convert(s: String): Array[Byte] = {
-    val baos = new ByteArrayOutputStream
-    PdfRenderer.render(s, baos)
-    baos.toByteArray
-  }
-}
-
-/** HTML, XHTML, or other text in, DOCX bytes out. */
-object ToDocxConverter {
-  def convert(s: String): Array[Byte] = {
-    val xhtml = xhtmlOf(s)
-    val pkg = WordprocessingMLPackage.createPackage()
-    val importer = new XHTMLImporterImpl(pkg)
-    // Stylesheets, images, and fonts are not fetched from http or file URLs. data: images stay.
-    importer.setExternalResourcesAllowed(false)
-    pkg.getMainDocumentPart.getContent.addAll(importer.convert(xhtml, null))
-    val out = new ByteArrayOutputStream
-    pkg.save(out)
-    out.toByteArray
-  }
-
-  /** jsoup turns loose HTML and plain text into the well-formed XHTML ImportXHTML reads. */
-  private def xhtmlOf(s: String): String = {
-    val doc = Jsoup.parse(if (s == null) "" else s)
-    doc.outputSettings().syntax(Syntax.xml).escapeMode(EscapeMode.xhtml)
-    doc.html()
-  }
-}
-
 /** Rendered template text in, the same text out. */
 object IdentityConverter {
   def convert(s: String): String = s
@@ -366,139 +329,4 @@ private[wabase] object TemplateConverters {
       case f: MediaType.WithFixedCharset => ContentType(f)
       case o: MediaType.WithOpenCharset => ContentType(o, HttpCharsets.`UTF-8`)
     }
-}
-
-object PdfRenderer {
-  val AssetsDirectoriesParam       = "app.template.assets.directories"
-  val AssetsClasspathPrefixesParam = "app.template.assets.classpath-prefixes"
-
-  /** Allowed filesystem roots for template assets (images, fonts, CSS). */
-  lazy val assetsDirectories: Seq[Path] =
-    config.getStringList(AssetsDirectoriesParam).asScala.toSeq
-      .map(_.trim).filter(_.nonEmpty)
-      .map(p => Paths.get(p).toAbsolutePath.normalize)
-
-  /** Allowed classpath path prefixes (normalized to start and end with '/'). */
-  lazy val assetsClasspathPrefixes: Seq[String] =
-    config.getStringList(AssetsClasspathPrefixesParam).asScala.toSeq
-      .map(TemplatePathUtils.normalizeClasspathPath)
-      .map(p => if (p.endsWith("/")) p else s"$p/")
-      .filter(p => p != "/")
-
-  /**
-   * Loads PDF/HTML template assets without network or arbitrary filesystem access (SSRF-safe).
-   * Allowed sources: `data:` URIs, classpath paths under configured prefixes,
-   * and files under configured directory roots.
-   */
-  class TemplateAssetsLoader(outputDevice: ITextOutputDevice)
-    extends ITextUserAgent(outputDevice, ITextRenderer.DEFAULT_DOTS_PER_PIXEL) {
-    override def resolveAndOpenStream(uri: String): InputStream =
-      openAsset(uri).orNull
-  }
-
-  def openAsset(uri: String): Option[InputStream] = {
-    if (uri == null || uri.isEmpty) None
-    else if (uri.regionMatches(true, 0, "data:", 0, 5)) openDataUri(uri)
-    else openClasspathAsset(uri).orElse(openFileAsset(uri))
-  }
-
-  /** Only `data:font/` and `data:image/` base64 (flying-saucer FontUtil / ImageUtil). */
-  protected def openDataUri(uri: String): Option[InputStream] =
-    if (FontUtil.isEmbeddedBase64Font(uri))
-      Option(FontUtil.getEmbeddedBase64Data(uri))
-    else if (ImageUtil.isEmbeddedBase64Image(uri))
-      Option(ImageUtil.getEmbeddedBase64Image(uri)).map(new ByteArrayInputStream(_))
-    else None
-
-  protected def openClasspathAsset(uri: String): Option[InputStream] = {
-    classpathPathOf(uri).filter(isAllowedClasspathPath).flatMap { path =>
-      Option(getClass.getResourceAsStream(path))
-    }
-  }
-
-  protected def openFileAsset(uri: String): Option[InputStream] = {
-    filePathCandidates(uri)
-      .find(p => isAllowedFilePath(p) && Files.isRegularFile(p))
-      .map(Files.newInputStream(_))
-  }
-
-  protected def classpathPathOf(uri: String): Option[String] = {
-    val pathOpt =
-      if (uri.startsWith("classpath:"))
-        Some(uri.substring("classpath:".length))
-      else if (uri.startsWith("jar:")) {
-        val bang = uri.indexOf("!/")
-        if (bang >= 0) Some(uri.substring(bang + 1)) else None
-      } else if (hasDisallowedScheme(uri))
-        None
-      else if (uri.startsWith("file:"))
-        None
-      else
-        Some(uri)
-    pathOpt
-      .flatMap(safeDecodedPath)
-      .map(normalizeClasspathPath)
-      .filterNot(p => p == "/" || p.isEmpty)
-  }
-
-  protected def filePathCandidates(uri: String): Seq[Path] = {
-    if (uri.startsWith("file:")) {
-      Try {
-        val u = new URI(uri)
-        val rawPath =
-          Option(u.getRawPath).filter(_.nonEmpty)
-            .orElse(Option(u.getRawSchemeSpecificPart).filter(_.nonEmpty))
-            .getOrElse("")
-        safeDecodedPath(rawPath).map(_ => Paths.get(u).toAbsolutePath.normalize)
-      }.toOption.flatten.toSeq
-    } else if (schemeOf(uri).isDefined)
-      Seq.empty
-    else {
-      safeDecodedPath(uri).map { decoded =>
-        val raw = Paths.get(decoded)
-        if (raw.isAbsolute) Seq(raw.toAbsolutePath.normalize)
-        else assetsDirectories.map(_.resolve(decoded).toAbsolutePath.normalize)
-      }.getOrElse(Seq.empty)
-    }
-  }
-
-  protected def safeDecodedPath(raw: String): Option[String] =
-    TemplatePathUtils.safeDecodedPath(raw)
-
-  protected def isAllowedClasspathPath(path: String): Boolean =
-    assetsClasspathPrefixes.exists(path.startsWith)
-
-  protected def isAllowedFilePath(path: Path): Boolean =
-    assetsDirectories.exists(dir => path.startsWith(dir))
-
-  protected def hasDisallowedScheme(uri: String): Boolean =
-    schemeOf(uri).exists { s =>
-      val scheme = s.toLowerCase
-      scheme != "classpath" && scheme != "file" && scheme != "jar" && scheme != "data"
-    }
-
-  protected def schemeOf(uri: String): Option[String] =
-    Try(new URI(uri)).toOption.flatMap(u => Option(u.getScheme))
-
-  protected def normalizeClasspathPath(raw: String): String =
-    TemplatePathUtils.normalizeClasspathPath(raw)
-
-  def render(htmlContent: String, outputStream: OutputStream) = {
-    val renderer = new ITextRenderer
-
-    val sharedContext = renderer.getSharedContext
-    sharedContext.setPrint(true)
-    sharedContext.setInteractive(false)
-    // Register custom ReplacedElementFactory implementation
-    sharedContext.getTextRenderer.setSmoothingThreshold(0)
-
-    val assetsLoader = new TemplateAssetsLoader(renderer.getOutputDevice)
-    // Prefer classpath resolution over CWD file: fallback used by NaiveUserAgent
-    assetsLoader.setBaseURL("classpath:/")
-    renderer.getSharedContext.setUserAgentCallback(assetsLoader)
-
-    renderer.setDocumentFromString(htmlContent)
-    renderer.layout
-    renderer.createPDF(outputStream)
-  }
 }
