@@ -5,6 +5,8 @@ import org.scalatest.matchers.should.Matchers
 import org.wabase.AppMetadata.Action
 import org.wabase.AppMetadata.Action.{Conf, Op, StringConf, Template, Tresql, Unique}
 
+import org.apache.pekko.http.scaladsl.model.ContentTypes
+
 import java.io.{ByteArrayInputStream, InputStream}
 import java.nio.charset.StandardCharsets
 import java.util.zip.ZipInputStream
@@ -105,29 +107,30 @@ class TemplateOpParserSpecs extends FlatSpec with Matchers {
   }
 
   it should "invoke a configured converter" in {
-    Await.result(TemplateConverters.convert("upper", StringTemplateResult("Hello")), 5.seconds) shouldBe
-      StringTemplateResult("HELLO")
-    Await.result(TemplateConverters.convert("stream-upper", StringTemplateResult("Hello")), 5.seconds) shouldBe
-      StringTemplateResult("HELLO")
+    Await.result(TemplateConverters.convert("upper", StringResult("Hello")), 5.seconds) shouldBe
+      StringResult("HELLO")
+    Await.result(TemplateConverters.convert("stream-upper", StringResult("Hello")), 5.seconds) shouldBe
+      StringResult("HELLO")
     Await.result(TemplateConverters.convert("stream-upper",
-      FileTemplateResult(null, "text/plain", "Hi".getBytes(StandardCharsets.UTF_8))), 5.seconds) shouldBe
-      StringTemplateResult("HI")
+      HttpResult.file(null, ContentTypes.`text/plain(UTF-8)`, "Hi".getBytes(StandardCharsets.UTF_8))), 5.seconds) shouldBe
+      StringResult("HI")
     val pdf = Await.result(
-      TemplateConverters.convert("pdf", StringTemplateResult("<html><body><p>Hi</p></body></html>")),
-      30.seconds).asInstanceOf[FileTemplateResult]
-    pdf.contentType shouldBe "application/pdf"
-    pdf.content.take(5).map(_.toChar).mkString shouldBe "%PDF-"
+      TemplateConverters.convert("pdf", StringResult("<html><body><p>Hi</p></body></html>")),
+      30.seconds).asInstanceOf[HttpResult]
+    pdf.response.entity.contentType.toString shouldBe "application/pdf"
+    HttpResult.strictBytes(pdf).take(5).map(_.toChar).mkString shouldBe "%PDF-"
     val docx = Await.result(
-      TemplateConverters.convert("docx", StringTemplateResult("<p>Hi<br>there</p>")),
-      30.seconds).asInstanceOf[FileTemplateResult]
-    docx.contentType shouldBe "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    documentXml(docx.content) should include ("Hi")
-    documentXml(docx.content) should include ("there")
-    documentXml(Await.result(
-      TemplateConverters.convert("docx", StringTemplateResult("Hello")),
-      30.seconds).asInstanceOf[FileTemplateResult].content) should include ("Hello")
+      TemplateConverters.convert("docx", StringResult("<p>Hi<br>there</p>")),
+      30.seconds).asInstanceOf[HttpResult]
+    docx.response.entity.contentType.toString shouldBe
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    documentXml(HttpResult.strictBytes(docx)) should include ("Hi")
+    documentXml(HttpResult.strictBytes(docx)) should include ("there")
+    documentXml(HttpResult.strictBytes(Await.result(
+      TemplateConverters.convert("docx", StringResult("Hello")),
+      30.seconds).asInstanceOf[HttpResult])) should include ("Hello")
     intercept[RuntimeException] {
-      TemplateConverters.convert("missing", StringTemplateResult("x"))
+      TemplateConverters.convert("missing", StringResult("x"))
     }.getMessage should include ("not configured")
   }
 

@@ -11,7 +11,10 @@ evaluated to a converter name. A quoted string, an unquoted identifier (`pdf`) o
 word (`to-pdf`) is the name itself. The name selects a function from
 `app.template.converters.<name>` (built-in `pdf` is `org.wabase.ToPdfConverter.convert`), which
 converts the rendered template. The function may take that template as a `String`, a `byte[]`,
-an `InputStream`, or a `TemplateResult`. Built-in `docx` is `org.wabase.ToDocxConverter.convert`:
+an `InputStream`, a `StringResult`, or an `HttpResult`. A rendered template is a `StringResult`.
+A file (`target_name`, or bytes from a converter) is an `HttpResult` with the file name in
+`Content-Disposition`. A following step receives the string, or an `InputStream` of the file.
+`TemplateResult` is removed. Built-in `docx` is `org.wabase.ToDocxConverter.convert`:
 it turns the rendered HTML into a Word document and needs the optional dependencies
 `docx4j-ImportXHTML-core` and `docx4j-JAXB-ReferenceImpl` 17.3.8, and `jsoup` 1.24.1.
 Documented in `docs/view-actions.md`. Since `Action.Template` has

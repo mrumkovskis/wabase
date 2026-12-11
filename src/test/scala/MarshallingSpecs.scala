@@ -359,14 +359,19 @@ class MarshallingSpecs extends AnyFlatSpec with Matchers with TestQuereaseInitia
 
   it should "marshal template result" in {
     val svc = appl
-    import svc.toResponseTemplateResultMarshaller
-    def response(tr: TemplateResult) = Await.result(
-      Marshal(tr).to[HttpResponse], 1.second
+    import svc.toResponseHttpResultMarshaller
+    def response(hr: HttpResult) = Await.result(
+      Marshal(hr).to[HttpResponse], 1.second
     )
 
-    response(StringTemplateResult("result")).status shouldEqual StatusCodes.OK
-    response(FileTemplateResult("file", "text/plain", "result".getBytes("UTF-8")))
-     .header[`Content-Disposition`] shouldEqual Some(`Content-Disposition`(attachment, Map("filename" -> "file")))
+    val file = HttpResult.file("file", ContentTypes.`text/plain(UTF-8)`, "result".getBytes("UTF-8"))
+    response(file).header[`Content-Disposition`] shouldEqual
+      Some(`Content-Disposition`(attachment, Map("filename" -> "file")))
+    Await.result(
+      response(file).entity.dataBytes.runFold(org.apache.pekko.util.ByteString.empty)(_ ++ _)
+        .map(_.utf8String),
+      1.second
+    ) shouldBe "result"
   }
 
   private class TestMsgControl extends org.wabase.msg.Control {

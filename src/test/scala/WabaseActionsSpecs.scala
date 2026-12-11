@@ -1429,18 +1429,13 @@ class WabaseActionsSpecs extends AsyncFlatSpec with Matchers with TestQuereaseIn
     for {
       t1 <-
         doAction("get", "template_test1", Map("name" -> "Dzidzis"))
-          .map(_ shouldBe StringTemplateResult("Hello Dzidzis!"))
+          .map(_ shouldBe StringResult("Hello Dzidzis!"))
       t2 <-
         doAction("list", "template_test1", Map("name" -> "Anne"))
-          .map(_ shouldBe StringTemplateResult("Hello Ms. Anne!"))
+          .map(_ shouldBe StringResult("Hello Ms. Anne!"))
       t3 <-
         doAction("insert", "template_test1", Map("name" -> "Boris"))
-          .map { r =>
-            r shouldBe a [FileTemplateResult]
-            val fa = r.asInstanceOf[FileTemplateResult]
-            fa.filename shouldBe "file name"
-            new String(fa.content) should startWith("Hello Boris!")
-          }
+          .map(_.asInstanceOf[String] should startWith("Hello Boris!"))
       t4 <- Future(Put("/template_test1?name=Joe", createEntity("'Hello {{name}} in {{action}}!'",
         ContentTypes.`text/plain(UTF-8)`)) ~> route) map { resp =>
           TestWabaseServer.entity(resp) shouldBe "'Hello Joe in update!'"
@@ -1449,7 +1444,7 @@ class WabaseActionsSpecs extends AsyncFlatSpec with Matchers with TestQuereaseIn
       }
       t5 <-
         doAction("delete", "template_test1", Map("name" -> "Migel"))
-          .map(_ shouldBe StringTemplateResult("Hello Migel in delete!"))
+          .map(_ shouldBe StringResult("Hello Migel in delete!"))
     } yield t5
   }
 
@@ -1457,22 +1452,23 @@ class WabaseActionsSpecs extends AsyncFlatSpec with Matchers with TestQuereaseIn
     for {
       t1 <-
         doAction("get", "template_conv_test", Map("name" -> "Dzidzis"))
-          .map(_ shouldBe StringTemplateResult("HELLO DZIDZIS!"))
+          .map(_ shouldBe StringResult("HELLO DZIDZIS!"))
       t2 <-
         doAction("list", "template_conv_test", Map("name" -> "Anne"))
-          .map(_ shouldBe StringTemplateResult("HELLO ANNE!"))
+          .map(_ shouldBe StringResult("HELLO ANNE!"))
       t3 <-
         doAction("insert", "template_conv_test", Map("name" -> "Boris", "kind" -> "upper"))
-          .map(_ shouldBe StringTemplateResult("HELLO BORIS!"))
+          .map(_ shouldBe StringResult("HELLO BORIS!"))
       t4 <-
         doAction("update", "template_conv_test", Map("name" -> "Dzidzis"))
-          .map { r =>
-            r shouldBe a [FileTemplateResult]
-            val fa = r.asInstanceOf[FileTemplateResult]
-            fa.filename shouldBe "out.pdf"
-            fa.contentType shouldBe "application/pdf"
-            fa.content.take(5).map(_.toChar).mkString shouldBe "%PDF-"
-          }
+          .map(_.asInstanceOf[String] should startWith("%PDF-"))
+      t4http <-
+        Future(Put("/template_conv_test?name=Dzidzis", HttpEntity.Empty) ~> route).map { resp =>
+          resp.entity.contentType.toString shouldBe "application/pdf"
+          WabaseService.optionalHeaderValueByType[`Content-Disposition`](resp)
+            .flatMap(_.params.get("filename")) shouldBe Option("out.pdf")
+          TestWabaseServer.entity(resp) should startWith("%PDF-")
+        }
       t5 <-
         recoverToExceptionIf[RuntimeException](
           doAction("delete", "template_conv_test", Map("name" -> "Migel"))

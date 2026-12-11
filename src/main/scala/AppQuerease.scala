@@ -119,14 +119,25 @@ case class FileInfoResult(fileInfo: FileInfo) extends QuereaseResult
 case class FileResult(fileInfo: FileInfo, fileStreamer: FileStreamer) extends QuereaseResult
 case class RequestPartResult(result: Source[RequestPart, Any], fs: FileStreamer) extends QuereaseResult
 case class RequestPart(name: String, filename: String, entity: HttpEntity)
-sealed trait TemplateResult extends QuereaseResult
-  { def contentString: String }
-case class StringTemplateResult(content: String) extends TemplateResult
-  { override def contentString: String = content }
-case class FileTemplateResult(filename: String, contentType: String, content: Array[Byte]) extends TemplateResult
-  { override def contentString: String = new String(content, "UTF-8") }
 case class HttpEntityResult(entity: HttpEntity, decoder: RequestDecoders.RequestDecoder) extends QuereaseResult
 case class HttpResult(response: HttpResponse, isProxy: Boolean = false) extends QuereaseResult
+object HttpResult {
+  /** In-memory file response. A null `filename` omits `Content-Disposition`. */
+  def file(filename: String, contentType: ContentType, content: Array[Byte]): HttpResult = {
+    val headers =
+      if (filename == null) Nil
+      else List(`Content-Disposition`(attachment, Map("filename" -> filename)))
+    HttpResult(HttpResponse(headers = headers, entity = HttpEntity(contentType, ByteString(content))))
+  }
+  def filename(result: HttpResult): String =
+    result.response.header[`Content-Disposition`]
+      .filter(_.dispositionType == attachment)
+      .flatMap(_.params.get("filename")).orNull
+  def strictBytes(result: HttpResult): Array[Byte] = result.response.entity match {
+    case HttpEntity.Strict(_, data) => data.toArray
+    case e => sys.error(s"HttpResult entity is not strict: ${e.getClass.getName}")
+  }
+}
 case object NoResult extends QuereaseResult
 case class QuereaseResultWithCleanup(result: QuereaseCloseableResult, cleanup: Option[Throwable] => Unit)
   extends QuereaseResult {
@@ -1369,7 +1380,7 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
     op: Action.Template,
     scope: Scope,
     context: ActionContext,
-  )(implicit qr: QuereaseResources): Future[TemplateResult] = {
+  )(implicit qr: QuereaseResources): Future[QuereaseResult] = {
     import qr._, resourcesFactory._, context.env
     implicit val fs: FileStreamer = fileStreamers.fs(null)
     require(op.body == null || op.name == null, "Cannot be set both template body and template name")
@@ -1387,9 +1398,8 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
         val v = row(0)
         if (v == null) null else String.valueOf(v)
       })
-      case tr: TemplateResult => Future.successful(tr.contentString)
       case TresqlResult(r) => Future.successful(r.unique[String])
-      case HttpResult(resp, _) => textOf(resp)
+      case HttpResult(r, _) => textOf(r.entity)
       case fr: FileResult => textOf(fileHttpEntity(fr))
       case Some(ent) => textOf(ent)
       case ent: HttpEntity => textOf(ent.dataBytes)
@@ -1397,7 +1407,7 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
       case src: Source[ByteString@unchecked, _] => src.runFold(ByteString.empty)( _ ++ _).map(_.utf8String)
       case x => sys.error(s"Cannot extract template source string from $x")
     }
-    def render(template: String): Future[TemplateResult] =
+    def render(template: String): Future[QuereaseResult] =
       if (op.dataOp == null) {
         templateEngine(template, byNameTemplate, scope.toBindeableMap(env), renderTargetName)
       } else {
@@ -1412,13 +1422,17 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
               sys.error(s"Unexpected template data class: $className. Expecting Map[String, _] or Seq[_]")
           }
       }
-    def applyTargetName(res: TemplateResult): TemplateResult =
+    def applyTargetName(res: QuereaseResult): QuereaseResult =
       targetName.map { filename => res match {
-        case ft: FileTemplateResult => ft.copy(filename = filename)
-        case StringTemplateResult(r) => FileTemplateResult(
-          filename, ContentTypes.`text/plain(UTF-8)`.toString, r.getBytes("UTF8"))
+        case hr: HttpResult =>
+          val headers = hr.response.headers.filterNot(_.is("content-disposition")) :+
+            `Content-Disposition`(attachment, Map("filename" -> filename))
+          HttpResult(hr.response.withHeaders(headers), hr.isProxy)
+        case StringResult(r) =>
+          HttpResult.file(filename, ContentTypes.`text/plain(UTF-8)`, r.getBytes("UTF8"))
+        case other => other
       }}.getOrElse(res)
-    def convert(res: TemplateResult): Future[TemplateResult] =
+    def convert(res: QuereaseResult): Future[QuereaseResult] =
       if (op.converter == null) Future.successful(res)
       else doActionOp(op.converter, scope, context).flatMap(textOf).flatMap { raw =>
         val name = if (raw == null) null else raw.trim
@@ -1945,7 +1959,8 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
       else encodeStructure(Seq(m).iterator, isCollection.getOrElse(false))
 
     res match {
-      case StringResult(v) => encodePrimitive(v, ct)
+      case StringResult(v) => encodePrimitive(v,
+        if (contentType == null) ContentTypes.`text/plain(UTF-8)` else contentType)
       case LongResult(v) => encodePrimitive(v)
       case NumberResult(v) => encodePrimitive(v)
       case ConfResult(_, v) => v match {
@@ -1980,15 +1995,6 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
             Some(rf.length)
           ))
         }.getOrElse(sys.error(s"Resource not found: ${resourceResult.resource}"))
-      case templateResult: TemplateResult => templateResult match {
-        case StringTemplateResult(content) =>
-          val data = ByteString(content)
-          Future.successful((Source.single(data), null, ContentTypes.`text/plain(UTF-8)`, Option(data.size)))
-        case FileTemplateResult(fn, contentType, content) =>
-          val ct = ContentType.parse(contentType).toOption
-            .getOrElse(sys.error(s"Error parsing template result content type: $contentType"))
-          Future.successful((Source.single(ByteString(content)), fn, ct, Option(content.size)))
-      }
       case HttpEntityResult(res, _) =>
         Future.successful((res.dataBytes,
           null,
@@ -2163,10 +2169,6 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
         ResourceFile(classOf[AppQuerease].getResource(rs.resource))
           .map(rf => StreamConverters.fromInputStream(() => rf.url.openStream()).runReduce(_ ++ _))
           .orNull
-      case tr: TemplateResult => tr match {
-        case StringTemplateResult(content) => content
-        case FileTemplateResult(_, _, content) => content
-      }
       case HttpResult(r, isProxy) =>
         if (!isProxy)
           if (r.status.isRedirection()) r.headers.find(_.is("location")).map(_.value()).getOrElse("")

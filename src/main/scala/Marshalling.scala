@@ -392,24 +392,6 @@ trait QuereaseResultMarshalling { this: AppProvider[_] with QuereaseMarshalling 
         }
       else Future.successful(HttpResponse(status = StatusCodes.NotFound)) // don't serve the content of resource "directories"
   )
-  implicit val toResponseTemplateResultMarshaller:          ToResponseMarshaller[TemplateResult] =
-    Marshaller.combined {
-      case StringTemplateResult(content) =>
-        HttpResponse(status = StatusCodes.OK, entity = HttpEntity(content))
-      case FileTemplateResult(fileName, contentType, content) =>
-        ContentType.parse(contentType).fold(
-          err => HttpResponse(
-            status = StatusCodes.InternalServerError,
-            entity = HttpEntity(err.map(_.formatPretty).mkString("\n"))
-          ),
-          ct => HttpResponse(
-            status = StatusCodes.OK,
-            headers = List(`Content-Disposition`(attachment, Map("filename" -> fileName))),
-            entity = HttpEntity(ct, content)
-          )
-        )
-    }
-
   implicit val toEntityHttpEntityResultMarshaller:          ToEntityMarshaller[HttpEntityResult] =
     Marshaller.combined(e =>
       e.entity.contentLengthOption
@@ -509,7 +491,6 @@ trait QuereaseResultMarshalling { this: AppProvider[_] with QuereaseMarshalling 
       case dr: QuereaseDelRes => (toEntityQuereaseDeleteResultMarshaller:     ToResponseMarshaller[QuereaseDelRes])(dr)
       case fr: FileResult     => (toResponseFileResultMarshaller:             ToResponseMarshaller[FileResult]    )(fr)
       case rr: ResourceResult => (toResponseResourceResultMarshaller:         ToResponseMarshaller[ResourceResult])(rr)
-      case tr: TemplateResult => (toResponseTemplateResultMarshaller:         ToResponseMarshaller[TemplateResult])(tr)
       case er: HttpEntityResult => (toEntityHttpEntityResultMarshaller:       ToResponseMarshaller[HttpEntityResult])(er)
       case hr: HttpResult     => (toResponseHttpResultMarshaller:             ToResponseMarshaller[HttpResult]    )(hr)
       case cr: CompatibleResult => (toResponseCompatibleResultMarshaller(wr): ToResponseMarshaller[CompatibleResult])(cr)

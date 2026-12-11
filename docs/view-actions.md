@@ -1028,11 +1028,14 @@ The keyword is the last clause. Among named arguments, write `using=<converter n
 
 The name selects `app.template.converters.<name>`. The value is a function (`class.method`).
 The function receives the rendered template as a `String`, a `byte[]`, an `InputStream`,
-or a `TemplateResult`, and may take an `ExecutionContext`. A `String` is the template text.
-A `byte[]` and an `InputStream` are the UTF-8 text of a string result, or the bytes of a file
-result. Each of these values is built only when the function declares that parameter.
-It returns a `String`, a `byte[]`, a `TemplateResult`, or a `Future` of
-one of those. A `byte[]` result is a file. Its content type comes from the converter name
+a `StringResult`, or an `HttpResult`, and may take an `ExecutionContext`. A `String` is the
+template text. A `byte[]` and an `InputStream` are the UTF-8 text of a string result, or the
+bytes of a file result. Each of these values is built only when the function declares that
+parameter. It returns a `String`, a `byte[]`, a `StringResult`, an `HttpResult`, or a `Future`
+of one of those. A rendered template is a `StringResult`. A `target_name`, and a `byte[]`
+returned by a converter, produce an `HttpResult` whose `Content-Disposition` carries the file
+name. A following step receives the string, or an `InputStream` of the file. A `byte[]`
+result's content type comes from the converter name
 (`pdf` is `application/pdf`, `docx` is
 `application/vnd.openxmlformats-officedocument.wordprocessingml.document`).
 

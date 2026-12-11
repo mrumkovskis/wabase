@@ -27,7 +27,7 @@ trait WabaseTemplate {
     ec: ExecutionContext,
     as: ActorSystem,
     fs: FileStreamer,
-  ): Future[TemplateResult]
+  ): Future[QuereaseResult]
 }
 
 class DefaultWabaseTemplate extends WabaseTemplate {
@@ -44,7 +44,7 @@ class DefaultWabaseTemplate extends WabaseTemplate {
     ec: ExecutionContext,
     as: ActorSystem,
     fs: FileStreamer
-  ): Future[TemplateResult] = {
+  ): Future[QuereaseResult] = {
     (if (byName) loader.load(template) else Future.successful(template.getBytes("UTF-8")))
       .flatMap { renderer(targetName, _, data) }
   }
@@ -167,7 +167,7 @@ private[wabase] object TemplatePathUtils {
 }
 
 trait WabaseTemplateRenderer {
-  def apply(templateName: String, template: Array[Byte], data: Iterable[_])(implicit ec: ExecutionContext): Future[TemplateResult]
+  def apply(templateName: String, template: Array[Byte], data: Iterable[_])(implicit ec: ExecutionContext): Future[QuereaseResult]
 }
 
 class MustacheTemplateCache(maxSize: Int)
@@ -179,8 +179,8 @@ class MustacheTemplateCache(maxSize: Int)
 class MustacheTemplateRenderer extends WabaseTemplateRenderer {
   protected val cache: Option[MustacheTemplateCache] =
     Some(new MustacheTemplateCache(256))
-  override def apply(templateName: String, template: Array[Byte], data: Iterable[_])(implicit ec: ExecutionContext): Future[TemplateResult] = {
-    Future.successful(StringTemplateResult(
+  override def apply(templateName: String, template: Array[Byte], data: Iterable[_])(implicit ec: ExecutionContext): Future[QuereaseResult] = {
+    Future.successful(StringResult(
       render(templateName, template, data)
     ))
   }
@@ -215,13 +215,13 @@ class MustacheTemplateRenderer extends WabaseTemplateRenderer {
 }
 
 class MustacheAndPdfTemplateRenderer extends MustacheTemplateRenderer {
-  override def apply(templateName: String, template: Array[Byte], data: Iterable[_])(implicit ec: ExecutionContext): Future[TemplateResult] = {
+  override def apply(templateName: String, template: Array[Byte], data: Iterable[_])(implicit ec: ExecutionContext): Future[QuereaseResult] = {
     Future.successful {
       val s = super.render(templateName, template, data)
       if (templateName != null && templateName.endsWith(".pdf")) {
-        FileTemplateResult(templateName, "application/pdf", ToPdfConverter.convert(s))
+        HttpResult.file(templateName, ContentType(MediaTypes.`application/pdf`), ToPdfConverter.convert(s))
       } else {
-        StringTemplateResult(s)
+        StringResult(s)
       }
     }
   }
@@ -261,31 +261,38 @@ object ToDocxConverter {
 private[wabase] object TemplateConverters {
   val ConvertersParam = "app.template.converters"
 
-  def convert(name: String, result: TemplateResult)(implicit ec: ExecutionContext): Future[TemplateResult] = {
+  def convert(name: String, result: QuereaseResult)(implicit ec: ExecutionContext): Future[QuereaseResult] = {
     val converterName = Option(name).map(_.trim).filter(_.nonEmpty)
       .getOrElse(sys.error("Template converter name is null"))
     val fn = functionName(converterName)
     // Built only when the converter function declares the matching parameter.
-    lazy val text = result.contentString
-    lazy val bytes = result match {
-      case StringTemplateResult(s) => s.getBytes(StandardCharsets.UTF_8)
-      case FileTemplateResult(_, _, content) => content
+    lazy val bytes: Array[Byte] = result match {
+      case StringResult(s) =>
+        if (s == null) Array.emptyByteArray else s.getBytes(StandardCharsets.UTF_8)
+      case hr: HttpResult => HttpResult.strictBytes(hr)
+      case x => sys.error(s"Cannot read template result ${Option(x).map(_.getClass.getName).orNull}")
+    }
+    lazy val text: String = result match {
+      case StringResult(s) => s
+      case _: HttpResult => new String(bytes, StandardCharsets.UTF_8)
+      case x => sys.error(s"Cannot read template result ${Option(x).map(_.getClass.getName).orNull}")
     }
     lazy val filename = result match {
-      case f: FileTemplateResult => f.filename
+      case hr: HttpResult => HttpResult.filename(hr)
       case _ => null
     }
     val invoked = invokeFunction(fn, Seq(
       (classOf[String], () => text),
       (classOf[Array[Byte]], () => bytes),
       (classOf[InputStream], () => new ByteArrayInputStream(bytes)),
-      (classOf[TemplateResult], () => result),
+      (result.getClass, () => result),
       (classOf[ExecutionContext], () => ec),
     ))
-    def wrap(v: Any): TemplateResult = v match {
-      case r: TemplateResult => r
-      case s: String => StringTemplateResult(s)
-      case b: Array[Byte] => FileTemplateResult(filename, contentTypeOf(converterName), b)
+    def wrap(v: Any): QuereaseResult = v match {
+      case r: StringResult => r
+      case r: HttpResult => r
+      case s: String => StringResult(s)
+      case b: Array[Byte] => HttpResult.file(filename, contentTypeOf(converterName), b)
       case null => sys.error(s"Template converter '$converterName' returned null")
       case x => sys.error(s"Template converter '$converterName' returned ${x.getClass.getName}")
     }
@@ -302,11 +309,11 @@ private[wabase] object TemplateConverters {
   }
 
   /** Content type of a `byte[]` converter result. `pdf` is `application/pdf`. */
-  private def contentTypeOf(name: String): String =
+  private def contentTypeOf(name: String): ContentType =
     MediaTypes.forExtension(name) match {
-      case b: MediaType.Binary => ContentType(b).toString
-      case f: MediaType.WithFixedCharset => ContentType(f).toString
-      case o: MediaType.WithOpenCharset => ContentType(o, HttpCharsets.`UTF-8`).toString
+      case b: MediaType.Binary => ContentType(b)
+      case f: MediaType.WithFixedCharset => ContentType(f)
+      case o: MediaType.WithOpenCharset => ContentType(o, HttpCharsets.`UTF-8`)
     }
 }
 
