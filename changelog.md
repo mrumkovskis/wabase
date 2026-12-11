@@ -133,9 +133,7 @@ and which no route `$ref`s are omitted. Documented in `docs/swagger.md`.
 
 `update+` action is now handled by the `save` handler (was `simpleAction`), so field and script
 validations, readonly value protection, old value lookup (by old key) and friendly constraint error
-messages now apply to it as for `update`. Script validation defines values whose names are not valid
-javascript variable names (e.g. `old key`) as global object properties, accessible as `this['old key']`,
-instead of failing with syntax error.
+messages now apply to it as for `update`.
 
 No-op job status controller added (`org.wabase.NoOpWabaseJobStatusController`).
 Always allows the job to start and does not use `cron_job_status`. Intended for
@@ -164,8 +162,6 @@ seconds so jobs do not all start at once after process start.
 
 Job executor and name validator are configurable (`app.job.executor`, `app.job.name-validator`).
 The job is identified by name; the name is checked before the status lock is taken.
-`WabaseJobStatusController.acquireIsRunnningLock` renamed to `acquireIsRunningLock`
-(deprecated alias kept).
 
 `columnPairsToMap` action function converts a single-row tresql result to a map, taking odd
 columns as keys and even columns as values. Nested query results and array queries (`|[…]`)
@@ -176,7 +172,7 @@ must be updated. Previously generated querease action cache (`querease-action-ca
 must be regenerated.
 
 `extract entity` and `extract parts` take the source in a `from` clause. `extract entity`
-accepts `StringResult`. Op parser keywords are guarded by a word boundary.
+accepts `StringResult`.
 
 `rethrow` is argumentless and must be inside a `recover` step. New `throw` op fails the
 action with a `Throwable` or message returned by the expression.
@@ -367,9 +363,6 @@ and `ActorSystem` and return `Future[Unit]` (injected when invoked as view actio
 `AppFileStreamerConfig` has `storage`. `Storage` has file cleanup operations `location`,
 `listAged`, `trashAged`, `cleanTrash`.
 
-`getObjectOrNewInstance` rethrows exception thrown by the class constructor instead of trying
-other class name variants, so configuration errors of instantiated components are reported.
-
 Breaking: `invokeFunction` overloads with fallback parameters are removed -
 `invokeFunction(className, function, fallbackParameters, parameterFun)` and
 `invokeFunction(classAndFunctionName, fallbackParameters, parameterFun)`. Compose the parameter
@@ -379,6 +372,36 @@ turns a parameter list into an `InvocationParameterFun` that fails when no param
 so it must come last. `AppQuerease.actionInvocationParameterFun` returns the parameter function
 used for action function invocation (step data, injection parameters provider and context
 resources).
+
+## [8.1.3] - 2026-10-29
+BorerNestedArraysTransformer decodes with `borer.transform.cbor.decoding` and
+`borer.transform.json.decoding` (same defaults as request decoding).
+
+`acquireIsRunningLock` is the job status lock method. `acquireIsRunnningLock` remains and is deprecated.
+
+File cleanup minimum age is `app.file-cleanup.min-age` (default 24 h).
+
+`fold` variables use the same name parser as other op variables.
+
+Op keywords match at a word boundary, so an identifier that starts with a keyword is left as an identifier.
+
+Script validation binds a value whose name is not a JavaScript identifier, such as `old key`, as `this['old key']`.
+
+`I18nService.applicationLocale` parses a language tag with a script, region, or variant (`en-US`, `zh-Hant-TW`). A tag that does not match this shape fails.
+
+Audit of extra fields from a view stored in a non-default database uses that database name as the tresql prefix.
+
+Tresql primary-key filters name the column. Audit extra-field load compares the single primary-key column, or `id`. Deferred request result update filters on `request_hash`.
+
+`getObjectOrNewInstance` rethrows an exception thrown by the class constructor instead of trying other class name variants.
+
+Audit `request_time` is the request start time stored on the request.
+
+A JDBC pool whose startup initialization failed is created on a later use. Concurrent first use initializes it once.
+
+Pekko upgraded to 1.7.1, Pekko HTTP to 1.4.2. Scala 3.3.9. sbt 1.13.1.
+Mojoz 7.2.1, querease 10.2.1. PostgreSQL JDBC 42.7.14, logback-classic 1.6.6,
+ssl-config-core 0.7.2, simple-java-mail 9.3.9, swagger-jaxrs2-jakarta 2.2.55.
 
 ## [8.1.2] - 2026-09-02
 `AppFileCleanup` optimized for NFS — fewer metadata operations on networked file stores.
