@@ -3,9 +3,10 @@ package org.wabase
 import org.scalatest.flatspec.{AnyFlatSpec => FlatSpec}
 import org.scalatest.matchers.should.Matchers
 import org.wabase.AppMetadata.Action
-import org.wabase.AppMetadata.Action.{Conf, Op, StringConf, Template, Tresql, Unique}
+import org.wabase.AppMetadata.Action.{Conf, Invocation, Op, StringConf, Template, Tresql, Unique}
 
-import org.apache.pekko.http.scaladsl.model.ContentTypes
+import org.apache.pekko.http.scaladsl.model.{ContentTypes, HttpRequest}
+import org.apache.pekko.http.scaladsl.model.headers.Accept
 
 import java.io.{ByteArrayInputStream, InputStream}
 import java.nio.charset.StandardCharsets
@@ -93,6 +94,37 @@ class TemplateOpParserSpecs extends FlatSpec with Matchers {
       .getMessage should include ("Duplicate parameters (converter)")
   }
 
+  it should "resolve a converter name from the file extension and accept header" in {
+    val t = template("template body=:template converter=(templateConverter(:filename)) target_name=:filename")
+    t.converter match {
+      case Invocation(cn, fn, args, _) =>
+        cn shouldBe "org.wabase.TemplateConverters"
+        fn shouldBe "resolve"
+        args.map(n) shouldBe List(n(":filename"))
+      case x => fail(s"Unexpected converter: $x")
+    }
+    n(t.targetNameTresql) shouldBe n(":filename")
+    TemplateConverters.resolve("test.pdf", null) shouldBe "pdf"
+    TemplateConverters.resolve("dir/File.PDF", null) shouldBe "pdf"
+    TemplateConverters.resolve("""dir\out.docx""", null) shouldBe "docx"
+    TemplateConverters.resolve("test.html", null) shouldBe "identity"
+    TemplateConverters.resolve("archive.tar.gz", null) shouldBe "identity"
+    TemplateConverters.resolve("noext", null) shouldBe "identity"
+    TemplateConverters.resolve(null, null) shouldBe "identity"
+    TemplateConverters.resolve("test.html", accept("application/pdf")) shouldBe "pdf"
+    TemplateConverters.resolve("out.docx", accept("application/pdf")) shouldBe "pdf"
+    TemplateConverters.resolve(null, accept("application/pdf")) shouldBe "pdf"
+    TemplateConverters.resolve("test.pdf", accept("*/*")) shouldBe "pdf"
+    TemplateConverters.resolve("test.html", accept("application/*")) shouldBe "identity"
+    TemplateConverters.resolve("test.pdf", accept("text/html")) shouldBe "pdf"
+    TemplateConverters.resolve("noext", accept("text/html")) shouldBe "identity"
+    TemplateConverters.resolve("test.html", accept(
+      "application/pdf;q=0.2, application/vnd.openxmlformats-officedocument.wordprocessingml.document")) shouldBe "docx"
+    TemplateConverters.resolve("test.pdf", accept("application/pdf;q=0")) shouldBe "pdf"
+    Await.result(TemplateConverters.convert("identity", StringResult("Hello")), 5.seconds) shouldBe
+      StringResult("Hello")
+  }
+
   it should "invoke a configured converter" in {
     Await.result(TemplateConverters.convert("upper", StringResult("Hello")), 5.seconds) shouldBe
       StringResult("HELLO")
@@ -120,6 +152,12 @@ class TemplateOpParserSpecs extends FlatSpec with Matchers {
       TemplateConverters.convert("missing", StringResult("x"))
     }.getMessage should include ("not configured")
   }
+
+  private def accept(value: String): HttpRequest =
+    Accept.parseFromValueString(value) match {
+      case Right(header) => HttpRequest(headers = List(header))
+      case Left(errors) => fail(errors.mkString("; "))
+    }
 
   private def documentXml(docx: Array[Byte]): String = {
     val zip = new ZipInputStream(new ByteArrayInputStream(docx))

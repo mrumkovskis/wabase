@@ -1037,11 +1037,15 @@ result's content type comes from the converter name
 (`pdf` is `application/pdf`, `docx` is
 `application/vnd.openxmlformats-officedocument.wordprocessingml.document`).
 
-`pdf` and `docx` are built in. `pdf` needs the optional dependency `flying-saucer-pdf`.
+`pdf`, `docx` and `identity` are built in. `pdf` needs the optional dependency `flying-saucer-pdf`.
 `docx` (`org.wabase.ToDocxConverter.convert`) turns the rendered HTML, XHTML, or other text
 into a Word document. It needs the optional dependencies `docx4j-ImportXHTML-core`,
 `docx4j-JAXB-ReferenceImpl`, and `jsoup`. A `data:` image is included. A stylesheet, image,
 or font referenced by an `http` or `file` URL is not fetched.
+`identity` (`org.wabase.IdentityConverter.convert`) returns the rendered template unchanged.
+[`templateConverter`](action-functions.md#templateconverter) returns the converter name for a
+file name and the request `Accept` header, so one template step can follow either. The file name
+and the request may be null.
 
 Example:
 
@@ -1058,6 +1062,7 @@ template body='Hello {{name}}!' data={:name name} 'pdf' 'out.pdf'
 template body='Hello {{name}}!' converter=coalesce(:format, 'pdf')
 template name='hello.txt' converter=:format
 template body='Hello {{name}}!' converter=(conf string app.export.format)
+template body=:template converter=(templateConverter(:filename)) target_name=:filename
 ```
 
 ### email

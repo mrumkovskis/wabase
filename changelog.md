@@ -13,9 +13,16 @@ converts the rendered template. The function may take that template as a `String
 an `InputStream`, a `StringResult`, or an `HttpResult`. A rendered template is a `StringResult`.
 A file (`target_name`, or bytes from a converter) is an `HttpResult` with the file name in
 `Content-Disposition`. A following step receives the string, or an `InputStream` of the file.
-`TemplateResult` is removed. Built-in `docx` is `org.wabase.ToDocxConverter.convert`:
+`TemplateResult` is removed. `MustacheAndPdfTemplateRenderer` is removed. Produce a PDF with
+`converter=pdf`. Built-in `docx` is `org.wabase.ToDocxConverter.convert`:
 it turns the rendered HTML into a Word document and needs the optional dependencies
 `docx4j-ImportXHTML-core` and `docx4j-JAXB-ReferenceImpl` 17.3.8, and `jsoup` 1.24.1.
+Built-in `identity` (`org.wabase.IdentityConverter.convert`) returns the rendered template unchanged.
+`templateConverter` (`org.wabase.TemplateConverters.resolve`) takes a file name and the current
+request; either may be null. A concrete `Accept` type selects the converter when that type's
+extension is configured (`application/pdf` selects `pdf`). A wildcard, a missing header, or a
+null request keeps the file-name rule: the lower-case extension when that converter is configured,
+otherwise `identity`.
 Documented in `docs/view-actions.md`. Since `Action.Template` has
 a new field, previously generated querease action cache (`querease-action-cache.cbor`) must be
 regenerated.

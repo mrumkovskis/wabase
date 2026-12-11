@@ -1,7 +1,8 @@
 package org.wabase
 
 import org.apache.pekko.actor.ActorSystem
-import org.apache.pekko.http.scaladsl.model.{ContentType, HttpCharsets, MediaType, MediaTypes}
+import org.apache.pekko.http.scaladsl.model.{ContentType, HttpCharsets, HttpRequest, MediaRange, MediaType, MediaTypes}
+import org.apache.pekko.http.scaladsl.model.headers.Accept
 import org.apache.pekko.stream.scaladsl.{FileIO, StreamConverters}
 import org.apache.pekko.util.ByteString
 import com.samskivert.mustache.{Mustache, Template}
@@ -18,6 +19,7 @@ import java.io.{ByteArrayInputStream, ByteArrayOutputStream, InputStream, Output
 import java.net.{URI, URLDecoder}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
+import java.util.Locale
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters._
 import scala.util.Try
@@ -214,19 +216,6 @@ class MustacheTemplateRenderer extends WabaseTemplateRenderer {
   }
 }
 
-class MustacheAndPdfTemplateRenderer extends MustacheTemplateRenderer {
-  override def apply(templateName: String, template: Array[Byte], data: Iterable[_])(implicit ec: ExecutionContext): Future[QuereaseResult] = {
-    Future.successful {
-      val s = super.render(templateName, template, data)
-      if (templateName != null && templateName.endsWith(".pdf")) {
-        HttpResult.file(templateName, ContentType(MediaTypes.`application/pdf`), ToPdfConverter.convert(s))
-      } else {
-        StringResult(s)
-      }
-    }
-  }
-}
-
 object ToPdfConverter {
   def convert(s: String): Array[Byte] = {
     val baos = new ByteArrayOutputStream
@@ -257,9 +246,71 @@ object ToDocxConverter {
   }
 }
 
+/** Rendered template text in, the same text out. */
+object IdentityConverter {
+  def convert(s: String): String = s
+}
+
 /** Invokes `app.template.converters.<name>` on a rendered template. */
 private[wabase] object TemplateConverters {
   val ConvertersParam = "app.template.converters"
+  val Identity = "identity"
+
+  /**
+   * Converter name for a file name and the request `Accept` header. Either argument may be null.
+   * A concrete accepted type selects the converter whose extension has that media type.
+   * A wildcard, a missing header, a null request, or a type with no converter keeps the file-name
+   * rule: the lower-case extension when that converter is configured, otherwise `identity`.
+   */
+  def resolve(filename: String, request: HttpRequest): String =
+    acceptedConverter(filename, request).orElse(configuredExtension(filename)).getOrElse(Identity)
+
+  /** Highest-q concrete `Accept` type that matches a configured converter. The file extension wins a tie. */
+  private def acceptedConverter(filename: String, request: HttpRequest): Option[String] = {
+    if (request == null) None
+    else {
+      val converters = negotiableConverters
+      if (converters.isEmpty) None
+      else request.header[Accept].toSeq.flatMap(_.mediaRanges)
+        .filter(range => range.qValue > 0 && isConcrete(range))
+        .sortBy(-_.qValue)
+        .iterator
+        .map { range =>
+          val matched = converters.collect { case (name, mt) if range.matches(mt) => name }
+          matched.find(_ == fileExtension(filename)).orElse(matched.headOption)
+        }
+        .collectFirst { case Some(name) => name }
+    }
+  }
+
+  private def isConcrete(range: MediaRange): Boolean =
+    !range.isWildcard && range.value.indexOf('*') < 0
+
+  /** Configured converters whose name is a known file extension, in configuration order. */
+  private def negotiableConverters: Seq[(String, MediaType)] =
+    if (!config.hasPath(ConvertersParam)) Nil
+    else config.getConfig(ConvertersParam).root().entrySet().asScala.toSeq.flatMap { entry =>
+      val name = entry.getKey
+      if (name == Identity) None
+      else MediaTypes.forExtensionOption(name).map(name -> _)
+    }
+
+  private def configuredExtension(filename: String): Option[String] = {
+    val ext = fileExtension(filename)
+    if (converterConfigured(ext)) Some(ext) else None
+  }
+
+  private def fileExtension(filename: String): String = {
+    val name = if (filename == null) "" else filename.trim
+    val slash = math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'))
+    val base = if (slash >= 0) name.substring(slash + 1) else name
+    val dot = base.lastIndexOf('.')
+    if (dot < 0 || dot >= base.length - 1) ""
+    else base.substring(dot + 1).toLowerCase(Locale.ROOT)
+  }
+
+  private def converterConfigured(name: String): Boolean =
+    name.nonEmpty && config.hasPath(ConvertersParam) && config.getConfig(ConvertersParam).hasPath(name)
 
   def convert(name: String, result: QuereaseResult)(implicit ec: ExecutionContext): Future[QuereaseResult] = {
     val converterName = Option(name).map(_.trim).filter(_.nonEmpty)
@@ -303,7 +354,7 @@ private[wabase] object TemplateConverters {
   }
 
   private def functionName(name: String): String = {
-    if (!config.hasPath(ConvertersParam) || !config.getConfig(ConvertersParam).hasPath(name))
+    if (!converterConfigured(name))
       sys.error(s"Template converter '$name' is not configured ($ConvertersParam.$name)")
     config.getConfig(ConvertersParam).getString(name)
   }

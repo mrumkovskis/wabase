@@ -16,6 +16,7 @@ there.
 | [`error`](#error) | `org.wabase.AppQuerease.error` |
 | [`columnPairsToMap`](#columnpairstomap) | `org.wabase.AppQuerease.columnPairsToMap` |
 | [`randomUUID`](#randomuuid) | `org.wabase.AppQuerease.randomUUID` |
+| [`templateConverter`](#templateconverter) | `org.wabase.TemplateConverters.resolve` |
 
 ## buildCookieHeaderValue
 
@@ -241,3 +242,28 @@ Example:
 - request_id = randomUUID
 - +request_log {id = nextval('seq'), request_id = :request_id}
 ```
+
+## templateConverter
+
+```
+templateConverter <file name>
+```
+
+Returns the template converter name for a file name and the current request's `Accept` header.
+The file name may be null. The request is supplied by the action runtime and may be null, for
+example in a job. A concrete accepted type selects the converter whose extension has that media
+type, using the highest q value. `application/pdf` selects `pdf`. A wildcard (`*/*`,
+`application/*`), a missing header, a null request, or a type with no configured converter keeps
+the file-name rule. That rule uses the extension, in lower case, when
+`app.template.converters.<extension>` is configured. A directory prefix is ignored. With no
+`Accept` match, `report.pdf` selects `pdf` and `report.html` selects `identity` unless an `html`
+converter is configured. No file name and no matching `Accept` type select `identity`.
+
+Example:
+
+```
+template body=:template converter=(templateConverter(:filename)) target_name=:filename
+```
+
+Put the call in parentheses when another template argument follows. An invocation can take one
+argument after its parenthesized list, and that argument would otherwise be read as part of the call.
