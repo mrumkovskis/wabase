@@ -123,11 +123,15 @@ case class HttpEntityResult(entity: HttpEntity, decoder: RequestDecoders.Request
 case class HttpResult(response: HttpResponse, isProxy: Boolean = false) extends QuereaseResult
 object HttpResult {
   /** In-memory file response. A null `filename` omits `Content-Disposition`. */
-  def file(filename: String, contentType: ContentType, content: Array[Byte]): HttpResult = {
+  def file(filename: String, contentType: ContentType, content: Array[Byte]): HttpResult =
+    withFilename(
+      HttpResult(HttpResponse(entity = HttpEntity(contentType, ByteString(content)))),
+      filename)
+  /** Replaces the attachment file name. A null `filename` removes `Content-Disposition`. */
+  def withFilename(result: HttpResult, filename: String): HttpResult = {
     val headers =
-      if (filename == null) Nil
-      else List(`Content-Disposition`(attachment, Map("filename" -> filename)))
-    HttpResult(HttpResponse(headers = headers, entity = HttpEntity(contentType, ByteString(content))))
+      result.response.headers.filterNot(_.is("content-disposition")) ++ disposition(filename)
+    HttpResult(result.response.withHeaders(headers), result.isProxy)
   }
   def filename(result: HttpResult): String =
     result.response.header[`Content-Disposition`]
@@ -137,6 +141,9 @@ object HttpResult {
     case HttpEntity.Strict(_, data) => data.toArray
     case e => sys.error(s"HttpResult entity is not strict: ${e.getClass.getName}")
   }
+  private def disposition(filename: String): List[HttpHeader] =
+    if (filename == null) Nil
+    else List(`Content-Disposition`(attachment, Map("filename" -> filename)))
 }
 case object NoResult extends QuereaseResult
 case class QuereaseResultWithCleanup(result: QuereaseCloseableResult, cleanup: Option[Throwable] => Unit)
@@ -1424,10 +1431,7 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
       }
     def applyTargetName(res: QuereaseResult): QuereaseResult =
       targetName.map { filename => res match {
-        case hr: HttpResult =>
-          val headers = hr.response.headers.filterNot(_.is("content-disposition")) :+
-            `Content-Disposition`(attachment, Map("filename" -> filename))
-          HttpResult(hr.response.withHeaders(headers), hr.isProxy)
+        case hr: HttpResult => HttpResult.withFilename(hr, filename)
         case StringResult(r) =>
           HttpResult.file(filename, ContentTypes.`text/plain(UTF-8)`, r.getBytes("UTF8"))
         case other => other
@@ -1780,11 +1784,7 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
     // file name of 'from' clause op result entity, null if not provided by op result
     def sourceFileName(result: QuereaseResult): String = result match {
       case fr: FileResult => fr.fileInfo.filename
-      case HttpResult(response, _) =>
-        response.header[`Content-Disposition`]
-          .filter(_.dispositionType == attachment)
-          .flatMap(_.params.get("filename"))
-          .orNull
+      case hr: HttpResult => HttpResult.filename(hr)
       case _ => null
     }
     Option(op.source)
@@ -2001,12 +2001,10 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
           res.contentType,
           res.contentLengthOption
         ))
-      case HttpResult(res, _) =>
+      case hr: HttpResult =>
+        val res = hr.response
         Future.successful(( res.entity.dataBytes,
-          res.header[`Content-Disposition`]
-            .filter(_.dispositionType == attachment)
-            .flatMap(_.params.get("filename"))
-            .orNull,
+          HttpResult.filename(hr),
           res.entity.contentType,
           res.entity.contentLengthOption
         ))
