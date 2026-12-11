@@ -175,7 +175,7 @@ class MsgOpsParserSpecs extends FlatSpec with Matchers {
 
   it should "leave unknown argument name for enclosing operation" in {
     // nested template with all positional arguments ends at email argument name (like before named argument errors)
-    op("email body=template body='B' {1 x} 'target' subject=(template body='S') recipients=({'c' 'to'})") match {
+    op("email body=template body='B' {1 x} 'pdf' 'target' subject=(template body='S') recipients=({'c' 'to'})") match {
       case e: org.wabase.AppMetadata.Action.Email =>
         (e.subject.asInstanceOf[Template].body, e.body.asInstanceOf[Template].body) shouldBe ((Tresql("'S'"), Tresql("'B'")))
       case x => fail(s"Unexpected operation: $x")

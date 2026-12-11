@@ -1008,23 +1008,21 @@ to file ({ 'a@a.a' 'to', 'Hannah' name }) content_type = 'text/csv; charset=UTF-
 ### Template processing
 
 ```
-template (body | name) = <expression> [[data = ] <expression>] [[target_name = ] <tresql>] [using <converter name>]
+template (body | name) = <expression> [[data = ] <expression>] [[converter = ] <converter name>] [[target_name = ] <tresql>]
 ```
 
 Exactly one of `body` (template body) or `name` (template name resolved by the template
 loader, see `template` section in `reference.conf`) must be specified. Since it cannot be
-told by position which one is meant, the first argument must always be named. `data` and
-`target_name` can be passed by position or by name, see [named arguments](#named-arguments).
+told by position which one is meant, the first argument must always be named. `data`,
+`converter` and `target_name` can be passed by position or by name, see [named arguments](#named-arguments).
 `target_name` is the file name of the result, for example the email attachment file name.
 It is applied to the result after conversion.
 
-`using` is optional. It is an operation evaluated to a converter name. A quoted string
+`converter` is optional. It is an operation evaluated to a converter name. A quoted string
 (`'pdf'`, `"pdf"`), an unquoted identifier (`pdf`) and a hyphenated word (`to-pdf`) are
 that name. A bind variable (`:format`), a function call (`coalesce(:format, 'pdf')`) or
 any other operation evaluates to the name. Parentheses hold an operation that would
 otherwise end at the next argument, for example `(conf string app.export.format)`.
-
-The keyword is the last clause. Among named arguments, write `using=<converter name>`.
 
 The name selects `app.template.converters.<name>`. The value is a function (`class.method`).
 The function receives the rendered template as a `String`, a `byte[]`, an `InputStream`,
@@ -1052,13 +1050,14 @@ template body='Hello {{name}} in {{action}}!' target_name='file name' data={:nam
 template body='Subject for {{name}}!'
 template name='hello.txt' target_name='file name'
 template body=(file {:template_file.id, :template_file.sha_256}) {:name name, 'delete' action}
-template body='<html><body><p>{{name}}</p></body></html>' target_name='out.pdf' using pdf
-template body='<html><body><p>{{name}}</p></body></html>' target_name='out.docx' using docx
-template body='Hello {{name}}!' using upper
-template body='Hello {{name}}!' using='pdf' data={:name name}
-template body='Hello {{name}}!' using=coalesce(:format, 'pdf')
-template name='hello.txt' using :format
-template body='Hello {{name}}!' using (conf string app.export.format)
+template body='<html><body><p>{{name}}</p></body></html>' converter=pdf target_name='out.pdf'
+template body='<html><body><p>{{name}}</p></body></html>' converter=docx target_name='out.docx'
+template body='Hello {{name}}!' converter=upper
+template body='Hello {{name}}!' converter='pdf' data={:name name}
+template body='Hello {{name}}!' data={:name name} 'pdf' 'out.pdf'
+template body='Hello {{name}}!' converter=coalesce(:format, 'pdf')
+template name='hello.txt' converter=:format
+template body='Hello {{name}}!' converter=(conf string app.export.format)
 ```
 
 ### email
@@ -1102,7 +1101,7 @@ email batch
     (template body='Content for {{recipient}}.' {trim(:name) recipient})
     (http /email_test1?:name)
     (file {:file.id, :file.sha_256})
-    (template body='Template attachment for {{name}}' {trim(:name) name} 'attachment name')
+    (template body='Template attachment for {{name}}' {trim(:name) name} target_name='attachment name')
 
 email
     ({ 'c@c.c' 'to', 'Minna' name, 'c1@.c1.c1' cc, 'f@f.f' 'from', 'r@r.r' replyTo })
@@ -1127,7 +1126,7 @@ email batch
     body=(template body='Content for {{recipient}}.' {trim(:name) recipient})
     attachments=
       (http /email_test1?:name)
-      (embedded template body='Embedded image for {{name}}' {trim(:name) name} 'logo.png')
+      (embedded template body='Embedded image for {{name}}' {trim(:name) name} target_name='logo.png')
 
 # positional arguments followed by named arguments, attachments end at the next named argument
 email html

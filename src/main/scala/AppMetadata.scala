@@ -1185,66 +1185,43 @@ class OpParser(val viewName: String, tmd: TableMetadata, cl: ClassLoader)
         ToFile(op, args.orNull(Filename), args.orNull(ContentType), fileStreamer.orNull)
     } named "to-file-op"
   }
-  /**
-   * Converter clause. A quoted string (`'pdf'`), a bare identifier (`pdf`) or a hyphenated word
-   * (`to-pdf`) is the converter name. Anything else is an operation evaluated to the name
-   * (`:format`, `coalesce(:format, 'pdf')`, `conf string app.format`, `(unique …)`).
-   * A bare identifier is the name when the clause ends (end of input or the next `ident =`),
-   * so `pdf body='…'` stays the name `pdf`.
-   */
-  def converterNameOp: MemParser[Op] = {
-    def toTresql(e: ast.Exp): Tresql = {
-      val v = uriComponentValue(e)
-      Tresql(v.tresql, traverser(dbExtractor)(Nil)(v))
-    }
-    def stringName: Parser[ast.Exp] = stringLiteral ^^ (ast.StringConst(_))
-    /**
-     * Clause ends: end of input, the next named argument, or keyword `using`.
-     * Does not consume input. Keyword `using` is a boundary so `using=pdf using to-pdf`
-     * keeps the name `pdf`.
-     */
-    def atBoundary: Parser[Any] =
-      guard("""\s*(?:$|using\b(?!\s*=)|\p{javaJavaIdentifierStart}\p{javaJavaIdentifierPart}*\s*=)""".r)
-    def identName: Parser[ast.Exp] =
-      qualifiedIdent <~ atBoundary ^^ (id => ast.StringConst(id.ident.mkString(".")))
-    def hyphenName: Parser[ast.Exp] =
-      (ident | wholeNumber) ~ rep1("-" ~> (ident | wholeNumber)) ^^ {
-        case h ~ t => ast.StringConst((h :: t).mkString("-"))
-      }
-    ((hyphenName | stringName | identName) ^^ toTresql | operation) named "converter-name"
-  }
   def templateOp: MemParser[Template] = {
-    val converterParser = converterNameOp
+    /**
+     * Converter name. A quoted string (`'pdf'`), a bare identifier (`pdf`) or a hyphenated word
+     * (`to-pdf`) is the name. Anything else is an operation evaluated to the name
+     * (`:format`, `coalesce(:format, 'pdf')`, `conf string app.format`, `(unique …)`).
+     * A bare identifier is the name when the argument ends (end of input or the next `ident =`),
+     * so `pdf target_name='…'` stays the name `pdf`.
+     */
+    def converterNameOp: MemParser[Op] = {
+      def toTresql(e: ast.Exp): Tresql = {
+        val v = uriComponentValue(e)
+        Tresql(v.tresql, traverser(dbExtractor)(Nil)(v))
+      }
+      def stringName: Parser[ast.Exp] = stringLiteral ^^ (ast.StringConst(_))
+      /** Argument ends: end of input or the next named argument. Does not consume input. */
+      def atBoundary: Parser[Any] =
+        guard("""\s*(?:$|\p{javaJavaIdentifierStart}\p{javaJavaIdentifierPart}*\s*=)""".r)
+      def identName: Parser[ast.Exp] =
+        qualifiedIdent <~ atBoundary ^^ (id => ast.StringConst(id.ident.mkString(".")))
+      def hyphenName: Parser[ast.Exp] =
+        (ident | wholeNumber) ~ rep1("-" ~> (ident | wholeNumber)) ^^ {
+          case h ~ t => ast.StringConst((h :: t).mkString("-"))
+        }
+      ((hyphenName | stringName | identName) ^^ toTresql | operation) named "converter-name"
+    }
     val Body = Arg("body", operation)
     val Name = Arg("name", operation)
-    /** Keyword `using <name>`, distinct from the named argument `using = <name>`. */
-    def keywordUsingAhead: Parser[Any] = guard("using\\b".r ~ not("="))
-    val notKeywordUsing = not(keywordUsingAhead)
-    /** Positional value stops before keyword `using`. A named value (`data = using …`) is an operation. */
-    def argValue[T](p: Parser[T]): Parser[T] = Parser { in =>
-      def afterEquals: Boolean = {
-        val src = in.source
-        var i = in.offset - 1
-        while (i >= 0 && src.charAt(i).isWhitespace) i -= 1
-        i >= 0 && src.charAt(i) == '='
-      }
-      (if (afterEquals) p else notKeywordUsing ~> p)(in)
-    }
-    val Data = Arg("data", argValue(operation))
-    val TargetName = Arg("target_name", argValue(tresqlOp))
-    val Using = Arg("using", converterParser)
-    def keywordUsing: Parser[Op] =
-      keywordUsingAhead ~> "using\\b".r ~> (converterParser | err("converter name expected after using"))
+    val Data = Arg("data", operation)
+    val Converter = Arg("converter", converterNameOp)
+    val TargetName = Arg("target_name", tresqlOp)
     // first argument must be named since it can be either body or name
-    // keyword `using` is only the last clause; `using=` may stand among named arguments
-    "template\\s+".r ~> namedArgs(Seq(Body, Name, Using), positional = Map(1 -> Data, 2 -> TargetName)) ~ opt(keywordUsing) ^^ { case args ~ trailing =>
+    // positional order after it: data, converter, target_name
+    "template\\s+".r ~> namedArgs(Seq(Body, Name), positional = Map(1 -> Data, 2 -> Converter, 3 -> TargetName)) ^^ { args =>
       val body = args.get(Body)
       val name = args.get(Name)
       require((body.isEmpty && name.nonEmpty) || (body.nonEmpty && name.isEmpty), s"Exactly one of template parameters 'body' or 'name' must be specified")
-      val usings = args.get(Using).toList ++ trailing.toList
-      if (usings.size > 1)
-        sys.error("Duplicate template parameter 'using'")
-      Template(body.orNull, name.orNull, args.orNull(Data), args.orNull(TargetName), usings.headOption.orNull)
+      Template(body.orNull, name.orNull, args.orNull(Data), args.orNull(Converter), args.orNull(TargetName))
     } named "template-op"
   }
   def emailOp: MemParser[Email] = {
@@ -1780,8 +1757,8 @@ object AppMetadata extends Loggable {
       contentTypeTresql: Tresql = null,
       fileStreamerName: String = null,
     ) extends Op
-    /** `converter` is the optional `using` clause: an operation evaluated to a converter name. */
-    case class Template(body: Op = null, name: Op = null, dataOp: Op = null, targetNameTresql: Tresql = null, converter: Op = null) extends Op
+    /** `converter` is an operation evaluated to a converter name. It precedes `targetNameTresql`. */
+    case class Template(body: Op = null, name: Op = null, dataOp: Op = null, converter: Op = null, targetNameTresql: Tresql = null) extends Op
     case class Email(recipients: Op, subject: Op, body: Op, attachmentsOp: List[Email.Attachment] = Nil,
                      isBatch: Boolean = false, isHtml: Boolean = false) extends Op
     object Email {
@@ -2048,7 +2025,7 @@ object AppMetadata extends Loggable {
               val s1 = opTrTr(contentOp)
               val s2 = us(s1, nv(s1.value)(nameTresql))
               us(s2, nv(s2.value)(contentTypeTresql))
-            case Template(body, name, dataOp, filenameTresql, converter) =>
+            case Template(body, name, dataOp, converter, filenameTresql) =>
               val s = opTresqlTrav(opTresqlTrav(opTresqlTrav(opTresqlTrav(state)(body))(name))(dataOp))(converter)
               us(s, nv(s.value)(filenameTresql))
             case Email(r, s, b, a, _, _) =>

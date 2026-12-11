@@ -41,69 +41,56 @@ class TemplateOpParserSpecs extends FlatSpec with Matchers {
   }
 
   it should "parse converter name forms" in {
-    n(template("template body='B' using 'pdf'").converter) shouldBe n("'pdf'")
-    n(template("template body='B' using \"pdf\"").converter) shouldBe n("'pdf'")
-    n(template("template body='B' using pdf").converter) shouldBe n("'pdf'")
-    n(template("template body='B' using to-pdf").converter) shouldBe n("'to-pdf'")
-    n(template("template body='B' using :format").converter) shouldBe n(":format")
-    n(template("template body='B' using :format?").converter) shouldBe n(":format?")
-    n(template("template body='B' using coalesce(:format, 'pdf')").converter) shouldBe
+    n(template("template body='B' converter='pdf'").converter) shouldBe n("'pdf'")
+    n(template("template body='B' converter=\"pdf\"").converter) shouldBe n("'pdf'")
+    n(template("template body='B' converter=pdf").converter) shouldBe n("'pdf'")
+    n(template("template body='B' converter=to-pdf").converter) shouldBe n("'to-pdf'")
+    n(template("template body='B' converter=:format").converter) shouldBe n(":format")
+    n(template("template body='B' converter=:format?").converter) shouldBe n(":format?")
+    n(template("template body='B' converter=coalesce(:format, 'pdf')").converter) shouldBe
       n("coalesce(:format, 'pdf')")
-    n(template("template body='B' using (:format || '-out')").converter) shouldBe
+    n(template("template body='B' converter=(:format || '-out')").converter) shouldBe
       n(":format || '-out'")
   }
 
+  it should "parse converter before target_name" in {
+    val positional = template("template body='B' {1 x} 'pdf' 'target'")
+    n(positional.body) shouldBe n("'B'")
+    positional.dataOp shouldBe a[Tresql]
+    n(positional.converter) shouldBe n("'pdf'")
+    n(positional.targetNameTresql) shouldBe n("'target'")
+    val bare = template("template body='B' {1 x} pdf")
+    n(bare.converter) shouldBe n("'pdf'")
+    (bare.targetNameTresql == null) shouldBe true
+    val beforeNamed = template("template body='B' {1 x} pdf target_name='target'")
+    n(beforeNamed.converter) shouldBe n("'pdf'")
+    n(beforeNamed.targetNameTresql) shouldBe n("'target'")
+    val hyphen = template("template body='B' {1 x} to-pdf 'target'")
+    n(hyphen.converter) shouldBe n("'to-pdf'")
+    n(hyphen.targetNameTresql) shouldBe n("'target'")
+  }
+
   it should "keep a bare name from consuming the next argument" in {
-    val named = template("template using=pdf body='Hello'")
+    val named = template("template converter=pdf body='Hello'")
     n(named.converter) shouldBe n("'pdf'")
     n(named.body) shouldBe n("'Hello'")
-    val trailing = template("template body='B' {1 x} 'target' using pdf")
-    n(trailing.body) shouldBe n("'B'")
-    n(trailing.targetNameTresql) shouldBe n("'target'")
-    trailing.dataOp shouldBe a[Tresql]
-    n(trailing.converter) shouldBe n("'pdf'")
-  }
-
-  it should "accept keyword using only as the last clause" in {
-    intercept[RuntimeException](op("template using pdf body='Hello'"))
-    intercept[RuntimeException](op("template body='B' using pdf data={1 x}"))
-    intercept[RuntimeException](op("template body='B' using pdf target_name='t'"))
-    val last = template("template body='B' data={1 x} target_name='t' using pdf")
-    n(last.converter) shouldBe n("'pdf'")
-    n(last.targetNameTresql) shouldBe n("'t'")
-  }
-
-  it should "parse using as a named argument" in {
-    n(template("template body='B' using=pdf").converter) shouldBe n("'pdf'")
-    n(template("template body='B' using='pdf'").converter) shouldBe n("'pdf'")
-    n(template("template body='B' using=coalesce(:format, 'pdf')").converter) shouldBe
-      n("coalesce(:format, 'pdf')")
-    val namedData = template("template body='B' using=pdf data=using[id = 1]")
+    val namedData = template("template body='B' converter=pdf data=using[id = 1]")
     n(namedData.converter) shouldBe n("'pdf'")
     namedData.dataOp shouldBe a[Tresql]
   }
 
   it should "parse a non-tresql converter operation" in {
-    template("template body='B' using conf string app.format").converter shouldBe
+    template("template body='B' converter=conf string app.format").converter shouldBe
       Conf("app.format", StringConf)
-    template("template body='B' using (conf string app.format)").converter shouldBe
+    template("template body='B' converter=(conf string app.format)").converter shouldBe
       Conf("app.format", StringConf)
-    template("template body='B' using unique {'pdf' x}").converter shouldBe a[Unique]
-    template("template body='B' using (unique {'pdf' x})").converter shouldBe a[Unique]
+    template("template body='B' converter=unique {'pdf' x}").converter shouldBe a[Unique]
+    template("template body='B' converter=(unique {'pdf' x})").converter shouldBe a[Unique]
   }
 
-  it should "reject a duplicate using clause" in {
-    intercept[RuntimeException](op("template body='B' using=pdf using to-pdf"))
-      .getMessage should include ("Duplicate template parameter 'using'")
-    intercept[RuntimeException](op("template body='B' using='pdf' using pdf"))
-      .getMessage should include ("Duplicate template parameter 'using'")
-  }
-
-  it should "require a converter name after using" in {
-    intercept[RuntimeException](op("template body='B' using"))
-      .getMessage should include ("converter name expected after using")
-    intercept[RuntimeException](op("template using"))
-      .getMessage should include ("converter name expected after using")
+  it should "reject a duplicate converter argument" in {
+    intercept[RuntimeException](op("template body='B' converter=pdf converter=to-pdf"))
+      .getMessage should include ("Duplicate parameters (converter)")
   }
 
   it should "invoke a configured converter" in {

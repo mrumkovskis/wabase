@@ -1408,15 +1408,15 @@ fields:
 - name
 - kind
 get:
-- template body='Hello {{name}}!' using upper
+- template body='Hello {{name}}!' converter=upper
 list:
-- template body='Hello {{name}}!' using 'upper'
+- template body='Hello {{name}}!' converter='upper'
 insert:
-- template body='Hello {{name}}!' using coalesce(:kind, 'upper')
+- template body='Hello {{name}}!' converter=coalesce(:kind, 'upper')
 update:
-- template body='<html><body><p>{{name}}</p></body></html>' target_name='out.pdf' using pdf
+- template body='<html><body><p>{{name}}</p></body></html>' converter=pdf target_name='out.pdf'
 delete:
-- template body='Hi {{name}}' using missing
+- template body='Hi {{name}}' converter=missing
 
 
 name: email_test1
@@ -1438,13 +1438,13 @@ insert:
     attachments=
       (http /email_test1?:name)
       (file {:file.id, :file.sha_256})
-      (template body='Template attachment for {{name}}' {trim(:name) name} 'attachment name')
-      (embedded template body='Embedded image for {{name}}' {trim(:name) name} 'logo.png')
+      (template body='Template attachment for {{name}}' {trim(:name) name} target_name='attachment name')
+      (embedded template body='Embedded image for {{name}}' {trim(:name) name} target_name='logo.png')
   # positional args followed by named args, attachments are parsed until next named arg
 - email html
     ({ 'c@c.c' 'to', 'Minna' name, 'c1@.c1.c1' cc, 'f@f.f' 'from', 'r@r.r' replyTo })
     (template body='Subject for {{name}}!')
-    attachments=embedded (template body='Embedded image for {{recipient}}' {trim(:name) recipient} 'logo.png')
+    attachments=embedded (template body='Embedded image for {{recipient}}' {trim(:name) recipient} target_name='logo.png')
     body=(template body='<p>Content for {{recipient}}.</p><img src="cid:logo.png">' data={trim(:name) recipient})
 - email recipients=(null[false]{'n@n.n' 'to'}) subject='no mail' body='no content'
 

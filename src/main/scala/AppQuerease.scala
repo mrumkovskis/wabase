@@ -1395,7 +1395,7 @@ class AppQuerease extends Querease with AppMetadata with AppQuereaseMsgOps with 
     val targetName = Option(op.targetNameTresql)
       .map(t => useResourcesConnOrEvaluator(resources,
         res => Query(t.tresql)(res.withParams(scope.toBindeableMap(env))).unique[String]))
-    // Renderer sees a null target name when `using` is set, so a name such as `out.pdf`
+    // Renderer sees a null target name when `converter` is set, so a name such as `out.pdf`
     // stays a file name. The converter receives the rendered text; `target_name` is applied after.
     val renderTargetName = if (op.converter == null) targetName.orNull else null
     def textOf(res: Any): Future[String] = res match {
