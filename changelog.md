@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [8.1.4] - 2026-12-14
+sbt 1.13.2. Mojoz 7.2.3, querease 10.2.2. PostgreSQL JDBC 42.7.15,
+logback-classic 1.6.8, simple-java-mail 9.3.11, swagger-jaxrs2-jakarta 2.2.56.
+Borer 1.19.0 (Scala 3).
+
 ## [8.1.3] - 2026-10-29
 BorerNestedArraysTransformer decodes with `borer.transform.cbor.decoding` and
 `borer.transform.json.decoding` (same defaults as request decoding).
