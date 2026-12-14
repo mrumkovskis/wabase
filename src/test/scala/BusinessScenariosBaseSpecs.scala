@@ -70,6 +70,15 @@ class ServerSentEventsHandler(response: HttpResponse)(implicit as: ActorSystem) 
   }
 }
 
+object BusinessScenariosBaseSpecs {
+  /** A scenario runs when its directory name matches `include` and does not match `exclude`.
+    * Both patterns are matched against the whole name. `exclude` is absent when nothing is excluded.
+    */
+  def scenarioSelected(name: String, include: scala.util.matching.Regex, exclude: Option[scala.util.matching.Regex]): Boolean =
+    include.pattern.matcher(name).matches &&
+      !exclude.exists(_.pattern.matcher(name).matches)
+}
+
 abstract class BusinessScenariosBaseSpecs(val scenarioPaths: String*)
        extends FlatSpec with Matchers with BeforeAndAfterAll
           with TemplateUtil with QuereaseProvider with Loggable {
@@ -95,6 +104,14 @@ abstract class BusinessScenariosBaseSpecs(val scenarioPaths: String*)
     if (pattern != defaultPattern)
       logger.warn(s"Business scenarios test-only-files pattern: $pattern")
     pattern.r
+  }
+
+  protected lazy val excludeScenariosPattern = {
+    val key = "business-scenarios.exclude"
+    val pattern =
+      if (config.hasPath(key)) Some(config.getString(key)).filter(_.nonEmpty) else None
+    pattern.foreach(p => logger.warn(s"Business scenarios exclude pattern: $p"))
+    pattern.map(_.r)
   }
 
   def initHttpClient: WabaseHttpClient = new WabaseHttpClient(HttpClientConfig("test"))(actorSystem) {
@@ -129,7 +146,8 @@ abstract class BusinessScenariosBaseSpecs(val scenarioPaths: String*)
 
   def shouldTestScenario(scenario: File): Boolean =
     scenario.listFiles.exists(isTestCaseFile) &&
-      testOnlyScenariousPattern.pattern.matcher(scenario.getName).matches
+      BusinessScenariosBaseSpecs.scenarioSelected(
+        scenario.getName, testOnlyScenariousPattern, excludeScenariosPattern)
 
   val scenarios = (for {
     scenarioPath <- scenarioPaths

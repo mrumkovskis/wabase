@@ -28,7 +28,7 @@ scenario's last step.
 
 ## Config
 
-Both keys are read with `ConfigFactory.load()`, so they can be set in the test
+The keys are read with `ConfigFactory.load()`, so they can be set in the test
 `application.conf` or as a system property of the test JVM. When tests are
 forked, a `-D` on the sbt command line is not enough; add it to
 `Test / javaOptions`.
@@ -36,10 +36,12 @@ forked, a `-D` on the sbt command line is not enough; add it to
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `business-scenarios.test-only` | `.+` | Regular expression matched against the scenario directory name. The match is of the whole name. |
+| `business-scenarios.exclude` | unset | Regular expression matched against the scenario directory name. A match skips that scenario. The match is of the whole name. |
 | `business-scenarios.test-only-files` | `^.*\.yaml$` | Regular expression matched against the step file name. The match is of the whole name. |
 
 ```hocon
 business-scenarios.test-only       = auth
+business-scenarios.exclude         = ".*-pg"
 business-scenarios.test-only-files = "^.*\\.yaml$"
 ```
 
@@ -47,7 +49,9 @@ business-scenarios.test-only-files = "^.*\\.yaml$"
 sbt 'set it / Test / javaOptions += "-Dbusiness-scenarios.test-only=auth"' "it/testOnly wabase.app.BusinessScenariosSpecs"
 ```
 
-`auth` runs only the `auth` scenario. `api|hello` runs those two. A file named
+`auth` runs only the `auth` scenario. `api|hello` runs those two. `.*-pg` as
+`business-scenarios.exclude` skips `date-time-types-pg` and leaves
+`date-time-types`. A file named
 `74-update-person-2-not-found.yaml.disabled` does not match the default file
 pattern, so it is skipped.
 

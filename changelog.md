@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+`business-scenarios.exclude` is a regular expression matched against the whole scenario
+directory name. A scenario is skipped when the name matches. Unset, nothing is excluded.
+`.*-pg` skips `date-time-types-pg` and leaves `date-time-types`. Documented in
+`docs/business-scenarios.md`.
+
 Template action accepts an optional `converter` argument, before `target_name`. The argument is
 an operation evaluated to a converter name. A quoted string, an unquoted identifier (`pdf`) or a hyphenated
 word (`to-pdf`) is the name itself. The name selects a function from
