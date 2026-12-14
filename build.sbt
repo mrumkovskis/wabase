@@ -234,6 +234,13 @@ lazy val wabase = (project in file("."))
 // Shared by it / it_legacy: resources dir is used for both Compile and Test, but
 // logback-test.xml must only appear once on the test classpath (Logback warns if it
 // is also copied to Compile/classes).
+// Forked tests do not see the sbt JVM's -D flags. Copy business-scenarios.* so
+// `sbt -Dbusiness-scenarios.exclude=.*-pg "it/test"` reaches the test JVM.
+def businessScenariosJavaOptions: Seq[String] =
+  sys.props.iterator.collect {
+    case (k, v) if k.startsWith("business-scenarios.") => s"-D$k=$v"
+  }.toSeq
+
 lazy val itResourceSettings = Seq(
   Compile / resourceDirectory := baseDirectory.value / "resources",
   // Keep app config/routes/views on compile classpath; exclude test-only Logback config.
@@ -246,7 +253,7 @@ lazy val itResourceSettings = Seq(
   Test / unmanagedResources / excludeFilter := HiddenFileFilter,
   Test / scalaSource       := baseDirectory.value / "scala",
   Test / fork := true,
-  Test / javaOptions := Seq("-Xmx2G"),
+  Test / javaOptions := Seq("-Xmx2G") ++ businessScenariosJavaOptions,
   Test / parallelExecution := false,
   Test / testOptions += Tests.Argument(TestFrameworks.ScalaTest, "-h", name.value + "-it-report"),
 )

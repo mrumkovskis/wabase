@@ -7,7 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 `business-scenarios.exclude` is a regular expression matched against the whole scenario
 directory name. A scenario is skipped when the name matches. Unset, nothing is excluded.
-`.*-pg` skips `date-time-types-pg` and leaves `date-time-types`. Documented in
+`.*-pg` skips `date-time-types-pg` and leaves `date-time-types`. `sbt -Dbusiness-scenarios.*`
+is copied into the forked `it` and `it_legacy` test JVM. Documented in
 `docs/business-scenarios.md`.
 
 Template action accepts an optional `converter` argument, before `target_name`. The argument is
