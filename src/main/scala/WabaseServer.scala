@@ -152,7 +152,12 @@ object WabaseServer {
     bindingFuture
       .flatMap(_.unbind()) // trigger unbinding from the port
       .recover { case _ => null }
-      .flatMap { _ =>      // and terminate actor system when done
+      .flatMap { _ =>
+        // Close client pools before the system stops. Otherwise Pekko logs
+        // "Pool shutdown unexpectedly" from PoolInterface.postStop.
+        Http()(app.actorSystem).shutdownAllConnectionPools().recover { case _ => () }
+      }
+      .flatMap { _ =>
         app.actorSystem.terminate()
       }
 

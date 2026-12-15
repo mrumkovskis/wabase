@@ -404,7 +404,9 @@ class BusinessScenariosSpecs extends BusinessScenariosBaseSpecs("http_tests") {
       }
     } finally {
       executeStatements(tables.reverse.map(t => s"drop table $t") :+ "drop sequence seq": _*)
-      as.terminate()
+      // This system owns the websocket or SSE client pool. Shut it down before terminate.
+      try Await.result(Http().shutdownAllConnectionPools(), 10.seconds)
+      finally Await.result(as.terminate(), 10.seconds)
     }
   }
 

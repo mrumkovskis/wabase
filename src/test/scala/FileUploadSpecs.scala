@@ -6,6 +6,7 @@ import com.typesafe.config.ConfigFactory
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
+import org.apache.pekko.http.scaladsl.Http
 import org.apache.pekko.http.scaladsl.model.{ContentTypes, EntityStreamSizeException, HttpEntity, StatusCodes}
 import org.apache.pekko.http.scaladsl.model.HttpEntity.{Chunk, Chunked, Default}
 import org.apache.pekko.http.scaladsl.server.Directives.{complete, handleExceptions}
@@ -92,7 +93,9 @@ class FileUploadSpecs extends AnyFlatSpec with Matchers with TestQuereaseInitial
   }
 
   override def afterAll(): Unit = {
-    super.afterAll()
+    // The S3 client pool lives on this system. Close it before RouteTest terminates the system.
+    try Await.result(Http().shutdownAllConnectionPools(), FiniteDuration(10, duration.SECONDS))
+    finally super.afterAll()
     s3Server.stop()
     val p = new File(streamerConfQe.rootPath).toPath
     Files.walk(p).sorted(java.util.Comparator.reverseOrder()).map[java.io.File](_.toFile).forEach(_.delete)
