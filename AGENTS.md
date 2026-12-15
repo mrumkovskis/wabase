@@ -30,12 +30,24 @@ sbt 'testOnly org.wabase.CrudServiceSpecs -- -t "<subject (value of behavior of)
 sbt "it/test"
 sbt "it_legacy/test"
 
+# Business scenarios in it: all, directory names ending with -pg, or the rest
+sbt itPg
+sbt itOther
+
 # Run a single integration test
 sbt "it/testOnly org.wabase.integration.SomeSpec"
+
+# Select scenarios. it and it_legacy fork tests and copy business-scenarios.*
+# into Test / javaOptions. Other -D flags are not copied.
+# Quote a value when the shell would expand *.
+sbt -Dbusiness-scenarios.test-only=auth "it/testOnly wabase.app.BusinessScenariosSpecs"
+sbt -Dbusiness-scenarios.exclude='.*-pg' "it/test"
 
 # Check binary compatibility
 sbt versionPolicyCheck
 ```
+
+`sbt "it/test"` runs every business scenario. `sbt itPg` runs directories whose names end with `-pg`, such as `date-time-types-pg`. `sbt itOther` skips those directories and sets `jdbc.cp.wabase_pg.disabled=true`. A pool with `disabled = true` is not opened, and startup logs a warning that the pool is disabled.
 
 Test reports are written to `report/` (unit) and `wabase-it-report/` (integration).
 

@@ -29,9 +29,7 @@ scenario's last step.
 ## Config
 
 The keys are read with `ConfigFactory.load()`, so they can be set in the test
-`application.conf` or as a system property of the test JVM. `it` and `it_legacy`
-fork tests. `business-scenarios.*` properties of the sbt process are copied into
-`Test / javaOptions`. Other `-D` flags are not; add those to `Test / javaOptions`.
+`application.conf` or as a system property of the test JVM.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -45,14 +43,8 @@ business-scenarios.exclude         = ".*-pg"
 business-scenarios.test-only-files = "^.*\\.yaml$"
 ```
 
-```
-sbt -Dbusiness-scenarios.test-only=auth "it/testOnly wabase.app.BusinessScenariosSpecs"
-sbt -Dbusiness-scenarios.exclude='.*-pg' "it/testOnly wabase.app.BusinessScenariosSpecs"
-```
-
-`auth` runs only the `auth` scenario. `api|hello` runs those two. `.*-pg` as
-`business-scenarios.exclude` skips `date-time-types-pg` and leaves
-`date-time-types`. Quote the value when the shell would expand `*`. A file named
+`auth` runs only the `auth` scenario. `api|hello` runs those two. `.*-pg` skips a
+directory whose name ends with `-pg`. A file named
 `74-update-person-2-not-found.yaml.disabled` does not match the default file
 pattern, so it is skipped.
 

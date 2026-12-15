@@ -241,6 +241,17 @@ def businessScenariosJavaOptions: Seq[String] =
     case (k, v) if k.startsWith("business-scenarios.") => s"-D$k=$v"
   }.toSeq
 
+// itPg and itOther set this for one it/test run. Empty means it/test is unfiltered.
+lazy val businessScenarioSelection = settingKey[Seq[String]](
+  "Extra business-scenarios -D flags for itPg and itOther."
+)
+
+def withoutScenarioSelection(options: Seq[String]): Seq[String] =
+  options.filterNot { opt =>
+    opt.startsWith("-Dbusiness-scenarios.test-only=") ||
+      opt.startsWith("-Dbusiness-scenarios.exclude=")
+  }
+
 lazy val itResourceSettings = Seq(
   Compile / resourceDirectory := baseDirectory.value / "resources",
   // Keep app config/routes/views on compile classpath; exclude test-only Logback config.
@@ -253,7 +264,14 @@ lazy val itResourceSettings = Seq(
   Test / unmanagedResources / excludeFilter := HiddenFileFilter,
   Test / scalaSource       := baseDirectory.value / "scala",
   Test / fork := true,
-  Test / javaOptions := Seq("-Xmx2G") ++ businessScenariosJavaOptions,
+  businessScenarioSelection := Nil,
+  Test / javaOptions := {
+    val selection = businessScenarioSelection.value
+    val copied =
+      if (selection.isEmpty) businessScenariosJavaOptions
+      else withoutScenarioSelection(businessScenariosJavaOptions)
+    Seq("-Xmx2G") ++ copied ++ selection
+  },
   Test / parallelExecution := false,
   Test / testOptions += Tests.Argument(TestFrameworks.ScalaTest, "-h", name.value + "-it-report"),
 )
@@ -294,3 +312,35 @@ lazy val it_legacy = (project in file("src/it_legacy"))
 Test            / testOptions += Tests.Argument(TestFrameworks.ScalaTest, "-h", "report")
 
 Test            / testOptions += Tests.Argument(TestFrameworks.ScalaTest, "-oDSF")
+
+// One it/test run with a fixed scenario selection. The selection is not saved in the session.
+def itScenarioCommand(name: String, brief: String, flags: Seq[String]): Command =
+  Command.command(name, brief, brief) { state =>
+    val extracted = Project.extract(state)
+    val key = it / businessScenarioSelection
+    val previous = extracted.get(key)
+    val selected = extracted.appendWithoutSession(Seq(key := flags), state)
+    val ran = Project.runTask(it / Test / test, selected)
+    val after = ran.map(_._1).getOrElse(selected)
+    val restored = Project.extract(after).appendWithoutSession(Seq(key := previous), after)
+    ran match {
+      case Some((_, Value(_))) => restored
+      case _                    => if (restored.interactive) restored else restored.fail
+    }
+  }
+
+commands ++= Seq(
+  itScenarioCommand(
+    "itPg",
+    "Run it/test for scenario directories whose names end with -pg.",
+    Seq("-Dbusiness-scenarios.test-only=.*-pg", "-Dbusiness-scenarios.exclude="),
+  ),
+  itScenarioCommand(
+    "itOther",
+    "Run it/test for scenario directories whose names do not end with -pg.",
+    Seq(
+      "-Dbusiness-scenarios.exclude=.*-pg",
+      "-Djdbc.cp.wabase_pg.disabled=true",
+    ),
+  ),
+)

@@ -5,6 +5,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+A JDBC pool with `disabled = true` under `jdbc.cp.<name>` is not opened. Startup logs a warning
+that the pool is disabled. `sbt itOther` sets `jdbc.cp.wabase_pg.disabled`, so excluded
+PostgreSQL scenarios do not connect.
+
 `business-scenarios.exclude` is a regular expression matched against the whole scenario
 directory name. A scenario is skipped when the name matches. Unset, nothing is excluded.
 `.*-pg` skips `date-time-types-pg` and leaves `date-time-types`. `sbt -Dbusiness-scenarios.*`
