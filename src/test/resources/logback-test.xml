@@ -35,6 +35,8 @@
     <logger name="org.apache.kafka.clients.NetworkClient" level="error"/>
     <logger name="kafka.controller.RequestSendThread" level="error"/>
     <logger name="org.apache.pekko.stream.scaladsl.RestartWithBackoffSource" level="error"/>
+    <!-- missing docx4j properties and CSS properties the importer does not implement -->
+    <logger name="org.docx4j" level="error"/>
     <logger name="wabase.app.BusinessScenariosSpecs" level="warn"/>
 
     <!-- specific route logger, format - <http method>.<uri path with slashes replaced with dots> -->

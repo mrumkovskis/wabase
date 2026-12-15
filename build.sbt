@@ -311,6 +311,15 @@ lazy val it_legacy = (project in file("src/it_legacy"))
 
 Test            / testOptions += Tests.Argument(TestFrameworks.ScalaTest, "-h", "report")
 
+// Unit tests share the sbt JVM. These libraries write expected noise outside logback.
+Test / testOptions += Tests.Setup { loader =>
+  // Printed by SLF4J itself when the backend binds, after early calls were buffered.
+  sys.props.getOrElseUpdate("slf4j.internal.verbosity", "ERROR")
+  // openhtmltopdf installs its own JUL handler. Its flag is the switch that actually silences it.
+  val xrLog = loader.loadClass("com.openhtmltopdf.util.XRLog")
+  xrLog.getMethod("setLoggingEnabled", classOf[Boolean]).invoke(null, java.lang.Boolean.FALSE)
+}
+
 Test            / testOptions += Tests.Argument(TestFrameworks.ScalaTest, "-oDSF")
 
 // One it/test run with a fixed scenario selection. The selection is not saved in the session.
