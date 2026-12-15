@@ -26,10 +26,19 @@ object ConnectionPools extends Loggable {
     QueryTimeout(config.getDuration("jdbc.query-timeout").toSeconds.toInt)
 
   private val factory_class_function = config.getString("jdbc.data-source-factory")
+  /** A pool with `disabled = true` is not opened. The key is not passed to the pool factory. */
+  private def poolDisabled(conf: Config): Boolean =
+    conf.hasPath("disabled") && conf.getBoolean("disabled")
+
+  private def dataSourceConfig(conf: Config): Config =
+    conf.withoutPath("disabled")
+
   private lazy val cps = {
     val c = config.getConfig("jdbc.cp")
     val s: Seq[(PoolName, DataSource)] =
-      c.root().asScala.keys.map(v => (PoolName(v), initDataSource(c.getConfig(v)))).toSeq.filter(_._2 != null) ++
+      c.root().asScala.keys.toSeq
+        .map { name => (PoolName(name), initDataSource(name, c.getConfig(name))) }
+        .filter(_._2 != null) ++
         Seq(PoolName(null) -> DisabledDataSource)
     scala.collection.concurrent.TrieMap(s: _*)
   }
@@ -39,7 +48,9 @@ object ConnectionPools extends Loggable {
     invokeFunction(factory_class_function, Seq((classOf[Config], () => config))).asInstanceOf[DataSource]
   }
 
-  private def initDataSource(conf: Config) = try createDataSourceFromFactory(conf) catch {
+  private def initDataSource(name: String, conf: Config) =
+   if (poolDisabled(conf)) null
+   else try createDataSourceFromFactory(dataSourceConfig(conf)) catch {
     case NonFatal(ex) =>
       logger.error(s"Error initializing Db connection pool for $conf", ex)
       null
@@ -55,9 +66,13 @@ object ConnectionPools extends Loggable {
     val poolOrDefault = if (pool == null) DEFAULT_CP else pool
     cps.getOrElse(poolOrDefault,
       apply(poolOrDefault, () => {
-        val path = s"jdbc.cp.${poolOrDefault.connectionPoolName}"
-        require(config.hasPath(path), s"""Unable to find connection pool "${poolOrDefault.connectionPoolName}"""")
-        createDataSourceFromFactory(config.getConfig(path))
+        val name = poolOrDefault.connectionPoolName
+        val path = s"jdbc.cp.$name"
+        require(config.hasPath(path), s"""Unable to find connection pool "$name"""")
+        val conf = config.getConfig(path)
+        if (poolDisabled(conf))
+          throw new IllegalArgumentException(s"""Connection pool "$name" is disabled""")
+        createDataSourceFromFactory(dataSourceConfig(conf))
       }))
   }
 

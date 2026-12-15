@@ -316,6 +316,12 @@ class MultiPoolTest extends FlatSpec with Matchers with ScalatestRouteTest with 
 
   behavior of "connection pools"
 
+  it should "not open a disabled connection pool" in {
+    val pool = PoolName("disabled_pool")
+    val ex = the[IllegalArgumentException] thrownBy ConnectionPools(pool)
+    ex.getMessage should include("disabled")
+  }
+
   it should "initialize pool later if initialization failed at startup" in {
     implicit val pool = PoolName("late_init")
     implicit val extraDb: Seq[DbAccessKey] = Nil
