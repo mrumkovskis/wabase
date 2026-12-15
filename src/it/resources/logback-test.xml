@@ -18,6 +18,9 @@
     <logger name="com.zaxxer.hikari" level="warn"/>
     <!-- embedded kafka zookeeper connection noise (ServerCnxnFactory, ClientCnxn) -->
     <logger name="org.apache.zookeeper" level="error"/>
+    <!-- controller connects to the broker once before the socket is open -->
+    <logger name="org.apache.kafka.clients.NetworkClient" level="error"/>
+    <logger name="kafka.controller.RequestSendThread" level="error"/>
     <logger name="org.apache.pekko.stream.scaladsl.RestartWithBackoffSource" level="error"/>
     <logger name="wabase.app.BusinessScenariosSpecs" level="warn"/>
 
