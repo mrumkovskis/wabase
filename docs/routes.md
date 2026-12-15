@@ -70,7 +70,7 @@ on: GET /slow-respond
 do: authenticateOpt maybeDeferred sleepAndRespond(500) response(200, 'slow done')
 
 on: POST PUT /request-info
-do: wabase.app.BusinessScenariosSpecs.requestInfo
+do: wabase.app.BusinessScenariosTools.requestInfo
 ```
 
 `sleepAndRespond` above is not a wabase handler — it is an application defined alias, as
@@ -193,7 +193,7 @@ Default handler aliases are defined in `reference.conf` parameter section
 An alias without a dot is looked up in `app.wabase-call-alias`, and resolution is
 recursive, so an alias may point to another alias. A name containing a dot is treated
 as a fully qualified `<class or object>.<function>` and used as is — that is why
-`do: wabase.app.BusinessScenariosSpecs.requestInfo` in the examples above needs no
+`do: wabase.app.BusinessScenariosTools.requestInfo` in the examples above needs no
 alias.
 
 Note that scala default parameter values are not applied, because handlers are invoked

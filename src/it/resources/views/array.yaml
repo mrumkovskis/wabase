@@ -6,6 +6,6 @@ fields:
 - scores
 - names
 post:
-- scores = as any wabase.app.BusinessScenariosSpecs.toIntArray :scores
-- names = as any wabase.app.BusinessScenariosSpecs.toStringArray :names
+- scores = as any wabase.app.BusinessScenariosTools.toIntArray :scores
+- names = as any wabase.app.BusinessScenariosTools.toStringArray :names
 - "+array_data{id = #array_data, scores = :scores, names = :names}"

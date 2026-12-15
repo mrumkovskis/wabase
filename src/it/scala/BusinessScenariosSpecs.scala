@@ -27,7 +27,7 @@ import scala.concurrent.duration.DurationInt
 import scala.concurrent.{Await, ExecutionContext, Future}
 import scala.util.Try
 
-object BusinessScenariosSpecs extends Loggable {
+object BusinessScenariosTools extends Loggable {
   def executeStatements(statements: String*): Unit =
     executeStatementsOn(TresqlResourcesConf.DefaultCpName, statements)
 
@@ -187,7 +187,7 @@ object SwaggerTests {
 }
 
 class BusinessScenariosSpecs extends BusinessScenariosBaseSpecs("http_tests") {
-  import BusinessScenariosSpecs._
+  import BusinessScenariosTools._
   lazy val server = new RunningServer
   override def initHttpClient = server
   override def beforeAll() = {

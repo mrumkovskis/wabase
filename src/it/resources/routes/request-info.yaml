@@ -1,12 +1,12 @@
 on: POST /echo
-do: wabase.app.BusinessScenariosSpecs.echo
+do: wabase.app.BusinessScenariosTools.echo
 swagger:
   responses = :
     '200': {}
 
 
 on: POST PUT /request-info
-do: wabase.app.BusinessScenariosSpecs.requestInfo
+do: wabase.app.BusinessScenariosTools.requestInfo
 swagger:
   responses = :
     '200':
