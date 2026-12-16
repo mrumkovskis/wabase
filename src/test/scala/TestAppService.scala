@@ -3,7 +3,8 @@ package org.wabase
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.boolex.EventEvaluatorBase
 import org.apache.pekko.actor.ActorSystem
-import org.wabase.DeferredControl.DeferredStorage
+import org.apache.pekko.http.scaladsl.model.{HttpRequest, HttpResponse}
+import org.wabase.DeferredControl.{DeferredContext, DeferredStorage}
 import org.wabase.WabaseService.Wabase
 
 import scala.concurrent.Future
@@ -30,6 +31,21 @@ object TestAuthorization extends WabaseAuthorization {
 }
 
 object TestApp extends TestApp
+
+object TestAppService {
+  /** No database. Suites that do not create `deferred_request` still start a cleanup actor. */
+  private val idleDeferredStorage: DeferredStorage = new DeferredStorage {
+    override def registerDeferredRequest(ctx: DeferredContext): DeferredContext = ctx
+    override def registerDeferredStatus(ctx: DeferredContext): DeferredContext = ctx
+    override def registerDeferredResult(ctx: DeferredContext): Future[DeferredContext] =
+      Future.successful(ctx)
+    override def getUserDeferredStatuses(userIdString: String): Iterable[DeferredContext] = Nil
+    override def cleanupDeferredRequests: Int = 0
+    override def getDeferredRequest(hash: String, userIdString: String): Option[DeferredContext] = None
+    override def getDeferredResult(hash: String, userIdString: String): Option[HttpResponse] = None
+    override def getDeferredHttpRequest(hash: String, userIdString: String): Option[HttpRequest] = None
+  }
+}
 
 /** Detects expected error messages to hide when running tests */
 class TestAppLogMessageNoiseDetector extends EventEvaluatorBase[ILoggingEvent] {
@@ -126,8 +142,13 @@ class TestAppService(val actorSystem: ActorSystem) extends Execution
   override def decodeSession(session: String) = ???
   override def signInUser = ???
   override def appVersion: String = "TEST"
-  override protected def initDeferredStorage: DeferredStorage = new DbDeferredStorage(appConfig, dbAccess,
-    app.fileStreamers, this)(actorSystem)
+  // EventBus is one bus for the whole test JVM, and unit tests run in parallel.
+  // Configured module "audit" is a shared topic. A graph started here would
+  // register DeferredTests requests on this suite's database, which has no
+  // deferred_request table. The stream resumes, so each request logs
+  // "DeferredGraph crashed" and the tests still pass. DeferredTests opts back in.
+  override lazy val deferredModules: Map[String, Int] = Map.empty
+  override protected def initDeferredStorage: DeferredStorage = TestAppService.idleDeferredStorage
 }
 
 object YamlUtils {
