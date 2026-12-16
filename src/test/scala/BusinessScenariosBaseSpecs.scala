@@ -221,8 +221,11 @@ abstract class BusinessScenariosBaseSpecs(val scenarioPaths: String*)
     private val Key = """contains\(\s*\)""".r
     def unapply(expected: Any): Option[(Any, Option[String])] = expected match {
       case m: Map[_, _] @unchecked if m.size == 1 =>
-        m.head match {
-          case (key: String, value) => key.trim match {
+        // Match the key on its own. A tuple pattern `(key: String, value)` makes
+        // Scala 3 treat the fallback as null-only, while a non-string key still occurs.
+        val (rawKey, value) = m.head
+        rawKey match {
+          case key: String => key.trim match {
             case Key()                         => Some((value, None))
             case Capture(capture, Some(Key())) => Some((value, Some(capture)))
             case _ => None

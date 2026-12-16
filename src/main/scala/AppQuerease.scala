@@ -2588,10 +2588,14 @@ object AppQuerease {
     }
     def short(x: Any) = { val s = String.valueOf(x); if (s.length > 200) s.take(200) + "..." else s }
     value(result) match {
-      case Vector(obj: Map[String, Any]@unchecked) => obj
-      case Vector() => Map()
-      case Vector(x) => sys.error(s"Result row must consist of key, value column pairs, instead got: ${short(x)}")
-      case v: Vector[_] => sys.error(s"Result must contain one row, instead got ${v.size} rows, first row: ${short(v.head)}")
+      // Match on the vector first. A following Vector(x) case is reported
+      // unreachable by Scala 3, but at runtime it matches one element only.
+      case v: Vector[_] =>
+        if (v.size == 1) v.head match {
+          case obj: Map[String, Any]@unchecked => obj
+          case x => sys.error(s"Result row must consist of key, value column pairs, instead got: ${short(x)}")
+        } else if (v.isEmpty) Map.empty
+        else sys.error(s"Result must contain one row, instead got ${v.size} rows, first row: ${short(v.head)}")
       case x => sys.error(s"Result must contain one row, instead got: ${short(x)}")
     }
   }

@@ -663,7 +663,7 @@ trait AppMetadata extends QuereaseMetadata { this: AppQuerease =>
     def error(msg: String) = sys.error(s"'$objectName' parsing error. msg multi send $msg")
     def isMsgSend(s: String) = s.matches("(?s)\\s*msg\\s+send\\b.*")
     def destination(d: Any): (Action.Step, String) = {
-      val (src, send): (String, Action.MsgSend) = d match {
+      val (src, send) = d match {
         case s: String if isMsgSend(s) => (s, opParser.parseMsgSendDestination(s, isBlock = false))
         case jm: java.util.Map[String@unchecked, _] if jm.size == 1 => jm.asScala.head match {
           case (s, al: java.util.List[_]) if isMsgSend(s) =>

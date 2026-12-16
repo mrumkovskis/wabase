@@ -299,8 +299,10 @@ object KafkaProvider {
     /** Metadata or `null` if not specified (kafka uses empty string for no metadata) */
     def metadata: String =
       underlying match {
-        case metadata1: ConsumerMessage.CommittableOffsetMetadata => Option(metadata1.metadata).filter(_.nonEmpty).orNull
-        case _ => null
+        case null => null
+        // CommittableOffset is sealed. Its only subtype carries metadata.
+        case metadata1: ConsumerMessage.CommittableOffsetMetadata =>
+          Option(metadata1.metadata).filter(_.nonEmpty).orNull
       }
   }
 

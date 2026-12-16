@@ -317,7 +317,7 @@ class WabaseJobActor(
       self ! DrainJobQueue
       if (interval > Duration.Zero)
         queueDrain = Some(context.system.scheduler.scheduleAtFixedRate(
-          interval, interval, self, DrainJobQueue)(context.dispatcher))
+          interval, interval, self, DrainJobQueue)(context.dispatcher, Actor.noSender))
     }
   }
 
