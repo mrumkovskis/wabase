@@ -103,18 +103,20 @@ class RestClient(clientCfg: Config = HttpClientConfig.componentConfs.root)(impli
      * Cookie pairs are ordered per RFC 6265 §5.4: longer paths first, then earlier creation time.
      * Expired cookies are evicted (RFC 6265 §5.3).
      */
-    def getCookies(uri: Uri): iSeq[Cookie] = lock.synchronized {
-      evictExpired()
+    def getCookies(uri: Uri): iSeq[Cookie] = {
       val host = uri.authority.host.address
       val path = {
         val p = uri.path.toString
         if (p.isEmpty) "/" else p
       }
-      cookieHeader(
+      // Snapshot under the lock. Sorting and header rendering must not block writers.
+      val matched = lock.synchronized {
+        evictExpired()
         store.iterator.collect {
           case (key, stored) if RestClient.cookieMatches(key, stored.cookie, host, path, uri.scheme) => key -> stored
         }.toList
-      )
+      }
+      cookieHeader(matched)
     }
 
     private def cookieHeader(entries: Iterable[(RestClient.CookieKey, StoredCookie)]): iSeq[Cookie] = {
