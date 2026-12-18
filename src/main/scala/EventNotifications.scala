@@ -219,7 +219,11 @@ object ServerNotifications extends EventStreamMarshalling with Loggable {
       case EventSubscriberActorMsg(actor, subscriptions, initialPublications) =>
         context watch actor
         subscriptions(EventBus)(actor)
-        initialPublications(EventBus)
+        // subscription is done, so initial events reach the actor. Run them off the watcher thread,
+        // they may query the database (i.e. deferred statuses)
+        implicit val ec: ExecutionContext = context.dispatcher
+        Future(initialPublications(EventBus)).failed
+          .foreach(logger.error("Initial event publication failed", _))
       case Terminated(actor) =>
         EventBus.unsubscribe(actor)
         context unwatch actor
