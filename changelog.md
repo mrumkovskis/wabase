@@ -384,6 +384,7 @@ used for action function invocation (step data, injection parameters provider an
 resources).
 
 Querease 11.0.0, tresql 14.0.0. Pekko HTTP 1.5.0, logback-classic 1.6.10, simple-java-mail 9.3.13.
+Tests: greenmail 2.1.18.
 
 ## [8.1.4] - 2026-12-14
 sbt 1.13.2. Mojoz 7.2.3, querease 10.2.2. PostgreSQL JDBC 42.7.15,
