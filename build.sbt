@@ -93,7 +93,7 @@ lazy val commonSettings = Seq(
       "org.docx4j"                  % "docx4j-ImportXHTML-core" % "17.3.8"          % Optional,
       "org.docx4j"                  % "docx4j-JAXB-ReferenceImpl" % "17.3.8"        % Optional,
       "org.jsoup"                   % "jsoup"                 % "1.24.1"            % Optional,
-      "org.simplejavamail"          % "simple-java-mail"      % "9.3.11"            % Optional,
+      "org.simplejavamail"          % "simple-java-mail"      % "9.3.13"            % Optional,
       "org.graalvm.js"              % "js"                    % "22.3.5"            % Optional,
       "org.graalvm.js"              % "js-scriptengine"       % "22.3.5"            % Optional,
       pekkoS3Dependency                                                             % Optional,
