@@ -26,7 +26,7 @@ A file (`target_name`, or bytes from a converter) is an `HttpResult` with the fi
 `TemplateResult` is removed. `MustacheAndPdfTemplateRenderer` is removed. Produce a PDF with
 `converter=pdf`. Built-in `docx` is `org.wabase.ToDocxConverter.convert`:
 it turns the rendered HTML into a Word document and needs the optional dependencies
-`docx4j-ImportXHTML-core` and `docx4j-JAXB-ReferenceImpl` 17.3.8, and `jsoup` 1.24.1.
+`docx4j-ImportXHTML-core` and `docx4j-JAXB-ReferenceImpl` 17.3.9, and `jsoup` 1.24.1.
 Built-in `identity` (`org.wabase.IdentityConverter.convert`) returns the rendered template unchanged.
 `templateConverter` (`org.wabase.TemplateConverters.resolve`) takes a file name and the current
 request; either may be null. A concrete `Accept` type selects the converter when that type's
