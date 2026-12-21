@@ -2,7 +2,7 @@ val scalaV    = "2.13.18" // "3.3.7"
 
 val pekkoV    = "1.7.1"
 val pekkoConnV= "1.3.0"
-val pekkoHttpV= "1.4.2"
+val pekkoHttpV= "1.5.0"
 
 // In-process SMTP server for email tests. Exclusions - jakarta mail api and implementation
 // are already provided by simple-java-mail (as jakarta.mail-api and angus-mail).
