@@ -73,7 +73,7 @@ lazy val commonSettings = Seq(
       "com.typesafe.scala-logging" %% "scala-logging"         % "3.9.6",
       "com.typesafe"               %% "ssl-config-core"       % "0.7.2",
       "com.zaxxer"                  % "HikariCP"              % "7.1.0",
-      "ch.qos.logback"              % "logback-classic"       % "1.6.8",
+      "ch.qos.logback"              % "logback-classic"       % "1.6.10",
       "org.mojoz"                  %% "mojoz"                 % "7.2.3",
       "org.mojoz"                  %% "querease"              % "11.0.0",
       "commons-validator"           % "commons-validator"     % "1.11.0",
