@@ -36,8 +36,6 @@ fields:
 - timetz_sql_time             sql_time       = timetz
 order:
 - id
-swagger:
-  paths = : {}
 
 name:   date_time_types_scala_pg
 db:     wabase_pg
@@ -76,5 +74,3 @@ fields:
 - timetz_sql_time             sql_time       = timetz
 order:
 - id
-swagger:
-  paths = : {}

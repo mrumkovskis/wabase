@@ -188,13 +188,26 @@ return a json key.
 
 | Field | Schema |
 | --- | --- |
-| Simple type | OpenAPI type — `string`, `integer` / `int64`, `number`, `boolean`, `date`, `date-time`, … |
+| Simple type | OpenAPI type from the mojoz scala class when the type def has one, otherwise from the type name — `string`, `integer` / `int64`, `number`, `boolean`, `date`, `date-time`, … |
 | `string` with length | `maxLength` |
 | Collection | `array` of the field type |
 | Complex type | `$ref` to that view |
 | Enum | `enum` on the schema |
 | Not insertable and not updatable | `readOnly` |
 | Required or not nullable, and not read-only | listed in `required` |
+
+A mojoz `scala name` selects the schema for date and time classes:
+
+| Scala class | Schema |
+| --- | --- |
+| `java.time.LocalDate`, `java.sql.Date` | `format: date` |
+| `java.time.LocalTime`, `java.sql.Time` | `string` with a pattern for a local time: `HH:mm:ss`, optional fraction of up to nine digits. Seconds may be omitted. Not `format: time`: that is RFC 3339 full-time and requires an offset. |
+| `java.time.OffsetTime` | `format: time` and a pattern that requires an offset (`Z` or `±hh:mm`) |
+| `java.time.Instant`, `java.time.OffsetDateTime` | `format: date-time` (RFC 3339) |
+| `java.time.LocalDateTime`, `java.sql.Timestamp`, `java.util.Date` | `string` with a pattern for a local date-time: `yyyy-MM-dd HH:mm:ss`, optional fraction of up to nine digits. `T` or `_` may replace the space. Seconds may be omitted. |
+| `java.time.ZonedDateTime` | `string` with a pattern for an ISO offset date-time and an optional `[zone id]`. The zone id is omitted when the zone is an offset. |
+
+`dateTime` in the default mojoz types is `java.time.LocalDateTime`, so its schema is that local pattern. A type def with no scala class still uses the type name (`date`, `dateTime`, `time`, …). `time` uses the local-time pattern.
 
 Field description is comments, otherwise the label. A view named `count` is not
 emitted as an object schema.

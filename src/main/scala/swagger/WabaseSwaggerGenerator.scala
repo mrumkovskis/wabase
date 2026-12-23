@@ -15,7 +15,7 @@ import io.swagger.v3.oas.models.security.{SecurityRequirement, SecurityScheme}
 import io.swagger.v3.oas.models.servers.Server
 import org.apache.commons.lang3.StringUtils
 import org.apache.pekko.http.scaladsl.model.{HttpMethod, HttpMethods, StatusCode, StatusCodes}
-import org.mojoz.metadata.{FieldDef, Type, ViewDef}
+import org.mojoz.metadata.{FieldDef, Type, TypeDef, ViewDef}
 import org.mojoz.querease.FilterType.{ComparisonFilter, OtherFilter}
 import org.mojoz.querease.Querease
 import org.mojoz.querease.ValueConverter._
@@ -110,10 +110,80 @@ class WabaseSwaggerGenerator(
 
   def apiKeyFieldNames(viewDef: ViewDef) = viewNameToApiKeyFieldNames(viewDef.name)
 
+  /** Mojoz `scala name` by type name. The first querease that defines a scala class wins. */
+  protected lazy val typeNameToScalaClassName: Map[String, String] =
+    qes.foldLeft(Map.empty[String, String]) { (acc, qe) =>
+      Option(qe.typeDefs).getOrElse(Nil).foldLeft(acc) { (acc, td) =>
+        scalaClassName(td) match {
+          case Some(scalaName) if !acc.contains(td.name) => acc.updated(td.name, scalaName)
+          case _ => acc
+        }
+      }
+    }
+
+  private def scalaClassName(td: TypeDef): Option[String] =
+    Option(td).flatMap(td => Option(td.targetNames).flatMap(_.get("scala"))).filter(_.nonEmpty)
+
+  /** JSON of LocalDateTime, java.sql.Timestamp, and java.util.Date.
+    * `yyyy-MM-dd HH:mm:ss` with an optional fraction. `T` or `_` may replace the space.
+    * Seconds may be omitted. No offset and no zone id.
+    */
+  private val localDateTimePattern =
+    "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+
+  /** ISO-8601 offset time, as produced for OffsetTime. OAS `format: time` (RFC 3339 full-time). */
+  private val offsetTimePattern =
+    "^[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+
+  /** Local time for LocalTime and java.sql.Time.
+    * `HH:mm:ss` with an optional fraction. Seconds may be omitted.
+    * Not OAS `format: time`: that is RFC 3339 full-time and requires an offset.
+    */
+  private val localTimePattern =
+    "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+
+  /** ISO-8601 offset date-time, as produced for ZonedDateTime.
+    * `[zone id]` is present for a region zone and absent when the zone is an offset (`Z` or `±hh:mm`).
+    */
+  private val zonedDateTimePattern =
+    "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})(\\[[^\\[\\]]+\\])?$"
+
+  def stringSchema(format: String, pattern: String): StringSchema = {
+    val s = new StringSchema
+    if (format != null) s.setFormat(format)
+    if (pattern != null) s.setPattern(pattern)
+    s
+  }
+
+  /** Schema for a mojoz scala class, when that class has a known JSON shape. */
+  private def schemaFromClassName(scalaName: String): Option[Schema[_]] = scalaName match {
+    case "java.time.LocalDate" | "java.sql.Date" =>
+      Some(new DateSchema)
+    case "java.time.LocalTime" | "java.sql.Time" =>
+      // Not OAS time: a local time has no offset. See localTimePattern.
+      Some(stringSchema(null, localTimePattern))
+    case "java.time.OffsetTime" =>
+      Some(stringSchema("time", offsetTimePattern))
+    case "java.time.LocalDateTime" | "java.sql.Timestamp" | "java.util.Date" =>
+      // Not OAS date-time: the value has no offset. See localDateTimePattern.
+      Some(stringSchema(null, localDateTimePattern))
+    case "java.time.Instant" | "java.time.OffsetDateTime" =>
+      Some(new DateTimeSchema)
+    case "java.time.ZonedDateTime" =>
+      Some(stringSchema(null, zonedDateTimePattern))
+    case _ =>
+      None
+  }
+
   // https://swagger.io/docs/specification/data-models/data-types/
-  def schemaFromType(type_ : org.mojoz.metadata.Type) = type_.name match {
-    case n if type_.isComplexType =>
-      (new Schema).$ref(refFromViewName(n))
+  def schemaFromType(type_ : org.mojoz.metadata.Type): Schema[_] =
+    if (type_.isComplexType)
+      new Schema().$ref(refFromViewName(type_.name))
+    else typeNameToScalaClassName.get(type_.name).flatMap(schemaFromClassName)
+      .getOrElse(schemaFromTypeName(type_))
+
+  /** Type-name schema used when the type def has no known scala class. */
+  private def schemaFromTypeName(type_ : org.mojoz.metadata.Type): Schema[_] = type_.name match {
     case "long" => (new IntegerSchema).format("int64")
     case "int" => new IntegerSchema // OAS int32
     case "integer" => // mojoz BigInt / varint — integer without fixed bit-width format
@@ -130,7 +200,7 @@ class WabaseSwaggerGenerator(
     case "timestamp" => new DateTimeSchema
     case "timeuuid" => (new StringSchema).format("uuid")
     case "object" => new ObjectSchema
-    case "time" => (new StringSchema).format("time")
+    case "time" => stringSchema(null, localTimePattern)
     case "string" =>
       val s = new StringSchema
       type_.length.foreach(l => s.maxLength(l))

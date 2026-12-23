@@ -136,13 +136,15 @@ response: |+
           required: false
           schema:
             type: string
-            format: date-time
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\
+              .[0-9]{1,9})?)?$"
         - name: request_time_to
           in: query
           required: false
           schema:
             type: string
-            format: date-time
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\
+              .[0-9]{1,9})?)?$"
         responses:
           "200":
             description: OK
@@ -269,6 +271,90 @@ response: |+
             description: Created
           "400":
             description: Bad Request
+          "503":
+            description: Service Unavailable
+    /data/date_time_types_scala:
+      get:
+        summary: List 'date_time_types_scala'
+        description: ""
+        responses:
+          "200":
+            description: OK
+            content:
+              application/json:
+                schema:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/date_time_types_scala"
+          "400":
+            description: Bad Request
+          "503":
+            description: Service Unavailable
+    /data/date_time_types_scala/{id}:
+      get:
+        summary: Get 'date_time_types_scala' by 'id'
+        description: ""
+        parameters:
+        - name: id
+          in: path
+          description: Id
+          required: true
+          schema:
+            type: integer
+            format: int64
+        responses:
+          "200":
+            description: OK
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/date_time_types_scala"
+          "400":
+            description: Bad Request
+          "404":
+            description: Not Found
+          "503":
+            description: Service Unavailable
+    /data/date_time_types_scala_pg:
+      get:
+        summary: List 'date_time_types_scala_pg'
+        description: ""
+        responses:
+          "200":
+            description: OK
+            content:
+              application/json:
+                schema:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/date_time_types_scala_pg"
+          "400":
+            description: Bad Request
+          "503":
+            description: Service Unavailable
+    /data/date_time_types_scala_pg/{id}:
+      get:
+        summary: Get 'date_time_types_scala_pg' by 'id'
+        description: ""
+        parameters:
+        - name: id
+          in: path
+          description: Id
+          required: true
+          schema:
+            type: integer
+            format: int64
+        responses:
+          "200":
+            description: OK
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/date_time_types_scala_pg"
+          "400":
+            description: Bad Request
+          "404":
+            description: Not Found
           "503":
             description: Service Unavailable
     /data/email_batch_test:
@@ -2492,8 +2578,9 @@ response: |+
         properties:
           request_time:
             type: string
-            format: date-time
             description: Request time
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\
+              .[0-9]{1,9})?)?$"
             readOnly: false
           request:
             $ref: "#/components/schemas/audit_request"
@@ -2587,6 +2674,326 @@ response: |+
             items:
               type: string
             readOnly: false
+      date_time_types_scala:
+        type: object
+        properties:
+          id:
+            type: integer
+            format: int64
+            description: Id
+            readOnly: false
+          on_date_local_date:
+            type: string
+            format: date
+            description: On date local date
+            readOnly: false
+          on_date_sql_date:
+            type: string
+            format: date
+            description: On date sql date
+            readOnly: false
+          at_time_local_time:
+            type: string
+            description: At time local time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          at_time_offset_time:
+            type: string
+            format: time
+            description: At time offset time
+            pattern: "^[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+            readOnly: false
+          at_time_sql_time:
+            type: string
+            description: At time sql time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          date_time_local_date:
+            type: string
+            format: date
+            description: Date time local date
+            readOnly: false
+          date_time_local_time:
+            type: string
+            description: Date time local time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          date_time_local_date_time:
+            type: string
+            description: Date time local date time
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\
+              .[0-9]{1,9})?)?$"
+            readOnly: false
+          date_time_offset_date_time:
+            type: string
+            format: date-time
+            description: Date time offset date time
+            readOnly: false
+          date_time_offset_time:
+            type: string
+            format: time
+            description: Date time offset time
+            pattern: "^[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+            readOnly: false
+          date_time_instant:
+            type: string
+            format: date-time
+            description: Date time instant
+            readOnly: false
+          date_time_zoned:
+            type: string
+            description: Date time zoned
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})(\\\
+              [[^\\[\\]]+\\])?$"
+            readOnly: false
+          date_time_sql_date:
+            type: string
+            format: date
+            description: Date time sql date
+            readOnly: false
+          date_time_sql_time:
+            type: string
+            description: Date time sql time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          date_time_sql_timestamp:
+            type: string
+            description: Date time sql timestamp
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\
+              .[0-9]{1,9})?)?$"
+            readOnly: false
+          tstz_local_date:
+            type: string
+            format: date
+            description: Tstz local date
+            readOnly: false
+          tstz_local_time:
+            type: string
+            description: Tstz local time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          tstz_local_date_time:
+            type: string
+            description: Tstz local date time
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\
+              .[0-9]{1,9})?)?$"
+            readOnly: false
+          tstz_offset_date_time:
+            type: string
+            format: date-time
+            description: Tstz offset date time
+            readOnly: false
+          tstz_offset_time:
+            type: string
+            format: time
+            description: Tstz offset time
+            pattern: "^[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+            readOnly: false
+          tstz_instant:
+            type: string
+            format: date-time
+            description: Tstz instant
+            readOnly: false
+          tstz_zoned:
+            type: string
+            description: Tstz zoned
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})(\\\
+              [[^\\[\\]]+\\])?$"
+            readOnly: false
+          tstz_sql_date:
+            type: string
+            format: date
+            description: Tstz sql date
+            readOnly: false
+          tstz_sql_time:
+            type: string
+            description: Tstz sql time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          tstz_sql_timestamp:
+            type: string
+            description: Tstz sql timestamp
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\
+              .[0-9]{1,9})?)?$"
+            readOnly: false
+          timetz_local_time:
+            type: string
+            description: Timetz local time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          timetz_offset_time:
+            type: string
+            format: time
+            description: Timetz offset time
+            pattern: "^[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+            readOnly: false
+          timetz_sql_time:
+            type: string
+            description: Timetz sql time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+        required:
+        - id
+      date_time_types_scala_pg:
+        type: object
+        properties:
+          id:
+            type: integer
+            format: int64
+            description: Id
+            readOnly: false
+          on_date_local_date:
+            type: string
+            format: date
+            description: On date local date
+            readOnly: false
+          on_date_sql_date:
+            type: string
+            format: date
+            description: On date sql date
+            readOnly: false
+          at_time_local_time:
+            type: string
+            description: At time local time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          at_time_offset_time:
+            type: string
+            format: time
+            description: At time offset time
+            pattern: "^[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+            readOnly: false
+          at_time_sql_time:
+            type: string
+            description: At time sql time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          date_time_local_date:
+            type: string
+            format: date
+            description: Date time local date
+            readOnly: false
+          date_time_local_time:
+            type: string
+            description: Date time local time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          date_time_local_date_time:
+            type: string
+            description: Date time local date time
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\
+              .[0-9]{1,9})?)?$"
+            readOnly: false
+          date_time_offset_date_time:
+            type: string
+            format: date-time
+            description: Date time offset date time
+            readOnly: false
+          date_time_offset_time:
+            type: string
+            format: time
+            description: Date time offset time
+            pattern: "^[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+            readOnly: false
+          date_time_instant:
+            type: string
+            format: date-time
+            description: Date time instant
+            readOnly: false
+          date_time_zoned:
+            type: string
+            description: Date time zoned
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})(\\\
+              [[^\\[\\]]+\\])?$"
+            readOnly: false
+          date_time_sql_date:
+            type: string
+            format: date
+            description: Date time sql date
+            readOnly: false
+          date_time_sql_time:
+            type: string
+            description: Date time sql time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          date_time_sql_timestamp:
+            type: string
+            description: Date time sql timestamp
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\
+              .[0-9]{1,9})?)?$"
+            readOnly: false
+          tstz_local_date:
+            type: string
+            format: date
+            description: Tstz local date
+            readOnly: false
+          tstz_local_time:
+            type: string
+            description: Tstz local time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          tstz_local_date_time:
+            type: string
+            description: Tstz local date time
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\
+              .[0-9]{1,9})?)?$"
+            readOnly: false
+          tstz_offset_date_time:
+            type: string
+            format: date-time
+            description: Tstz offset date time
+            readOnly: false
+          tstz_offset_time:
+            type: string
+            format: time
+            description: Tstz offset time
+            pattern: "^[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+            readOnly: false
+          tstz_instant:
+            type: string
+            format: date-time
+            description: Tstz instant
+            readOnly: false
+          tstz_zoned:
+            type: string
+            description: Tstz zoned
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})(\\\
+              [[^\\[\\]]+\\])?$"
+            readOnly: false
+          tstz_sql_date:
+            type: string
+            format: date
+            description: Tstz sql date
+            readOnly: false
+          tstz_sql_time:
+            type: string
+            description: Tstz sql time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          tstz_sql_timestamp:
+            type: string
+            description: Tstz sql timestamp
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T_][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\\
+              .[0-9]{1,9})?)?$"
+            readOnly: false
+          timetz_local_time:
+            type: string
+            description: Timetz local time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+          timetz_offset_time:
+            type: string
+            format: time
+            description: Timetz offset time
+            pattern: "^[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+            readOnly: false
+          timetz_sql_time:
+            type: string
+            description: Timetz sql time
+            pattern: "^[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,9})?)?$"
+            readOnly: false
+        required:
+        - id
       email_batch_test:
         type: object
         properties:

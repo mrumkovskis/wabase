@@ -12,6 +12,8 @@ response: [
   "audit_response",
   "audit_user",
   "current_user",
+  "date_time_types_scala",
+  "date_time_types_scala_pg",
   "email_batch_test",
   "email_html_test",
   "email_test",

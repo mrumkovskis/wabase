@@ -5,6 +5,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+OpenAPI schemas for date and time fields follow the mojoz scala class when the type def has one.
+`java.time.LocalDateTime`, `java.sql.Timestamp`, and `java.util.Date` are strings with a pattern
+for `yyyy-MM-dd HH:mm:ss` and an optional fraction (`T` or `_` may replace the space). `Instant` and
+`OffsetDateTime` stay `format: date-time`. `ZonedDateTime` is a string with an optional `[zone id]`
+(omitted when the zone is an offset). `LocalTime` and `java.sql.Time` are strings with a local-time
+pattern (`HH:mm:ss`, optional fraction); `format: time` is RFC 3339 full-time and is kept for
+`OffsetTime` only, with an offset. Documented in `docs/swagger.md`.
+
 A JDBC pool with `disabled = true` under `jdbc.cp.<name>` is not opened. Startup logs a warning
 that the pool is disabled. `sbt itOther` sets `jdbc.cp.wabase_pg.disabled`, so excluded
 PostgreSQL scenarios do not connect.
