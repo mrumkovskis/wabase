@@ -35,9 +35,9 @@ trait MsgProvider {
   def createSender(config: Config): MsgSender
   def createCommitter(config: Config): MsgCommitter
   def admin: MsgAdmin
-  /** Codecs of the provider - built-in and configured, see [[MsgCodecs]]. */
+  /** Codecs of the provider - built-in and configured, see [[org.wabase.msg.MsgCodecs MsgCodecs]]. */
   def codecs: MsgCodecs
-  /** Stops running consumers (see [[Control.stop]]), then releases provider resources. */
+  /** Stops running consumers (see [[org.wabase.msg.Control.stop Control.stop]]), then releases provider resources. */
   def close(): Future[Done]
 }
 
