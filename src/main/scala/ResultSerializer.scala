@@ -548,14 +548,14 @@ object BorerDatetimeDecoders {
       chars(10) = 'T'
       new String(chars)
     } else value
-  /** No offset is a [[LocalTime]]. An offset is an [[OffsetTime]]. */
+  /** No offset is a [[java.time.LocalTime LocalTime]]. An offset is an [[java.time.OffsetTime OffsetTime]]. */
   def readTimeString(value: String): AnyRef =
     if (value.indexOf('+') >= 0 || value.indexOf('-') >= 0 ||
         value.indexOf('Z') >= 0 || value.indexOf('z') >= 0)
       OffsetTime.parse(value)
     else
       LocalTime.parse(value)
-  /** Tag 0. No offset is a [[LocalDateTime]]. An offset is an [[OffsetDateTime]]. */
+  /** Tag 0. No offset is a [[java.time.LocalDateTime LocalDateTime]]. An offset is an [[java.time.OffsetDateTime OffsetDateTime]]. */
   def readDateTimeString(value: String): AnyRef = {
     val text = withTimeSeparator(value)
     if (zoneInfoRegex.findFirstIn(value).nonEmpty)

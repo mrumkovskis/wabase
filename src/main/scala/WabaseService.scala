@@ -351,7 +351,7 @@ object WabaseService extends Loggable {
       case fd: FiniteDuration => fd
     }.getOrElse(StrictEntityTimeoutFallback)
 
-  /** Makes request entity strict and decodes it with [[toAnyEntityDecoder]].
+  /** Makes request entity strict and decodes it with `toAnyEntityDecoder`.
     * Returns context with strict entity, so entity can be consumed again further down the handler chain,
     * and decoded body - `Map` or `Seq` or scalar, or null if entity is empty.
     * Entity size limit (pekko `max-content-length` or set by `withReqMaxContentSize`, `withViewReqMaxContentSize`)
