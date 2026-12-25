@@ -1,0 +1,9 @@
+path:       /echo
+method:     POST
+request:
+  name: jasmine
+  roles: [guest, admin]
+response:
+  name: jasmine
+  roles:
+    not_contains(): [owner, editor]

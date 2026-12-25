@@ -219,22 +219,33 @@ abstract class BusinessScenariosBaseSpecs(val scenarioPaths: String*)
     */
   private object ContainsExpectation {
     private val Key = """contains\(\s*\)""".r
-    def unapply(expected: Any): Option[(Any, Option[String])] = expected match {
+    def unapply(expected: Any): Option[(Any, Option[String])] = arrayCheck(expected, Key)
+  }
+  /** `not_contains()` array check. The expectation is a one-key map, `not_contains(): [a, b]`
+    * or `-> name = not_contains(): [a, b]` to capture the array. No response element may
+    * match any listed element. An empty array passes, and so does an empty list.
+    */
+  private object NotContainsExpectation {
+    private val Key = """not_contains\(\s*\)""".r
+    def unapply(expected: Any): Option[(Any, Option[String])] = arrayCheck(expected, Key)
+  }
+  /** One-key map whose key is `function()` or `-> name = function()`. */
+  private def arrayCheck(expected: Any, functionKey: scala.util.matching.Regex): Option[(Any, Option[String])] =
+    expected match {
       case m: Map[_, _] @unchecked if m.size == 1 =>
         // Match the key on its own. A tuple pattern `(key: String, value)` makes
         // Scala 3 treat the fallback as null-only, while a non-string key still occurs.
         val (rawKey, value) = m.head
         rawKey match {
           case key: String => key.trim match {
-            case Key()                         => Some((value, None))
-            case Capture(capture, Some(Key())) => Some((value, Some(capture)))
+            case functionKey()                         => Some((value, None))
+            case Capture(capture, Some(functionKey())) => Some((value, Some(capture)))
             case _ => None
           }
           case _ => None
         }
       case _ => None
     }
-  }
   private def asList(value: Any): Option[List[Any]] = value match {
     case s: scala.collection.Seq[_] => Some(s.toList)
     case a: Array[_]                => Some(a.toList)
@@ -277,6 +288,15 @@ abstract class BusinessScenariosBaseSpecs(val scenarioPaths: String*)
       sys.error(s"$path: Array should contain $what. Response: $actual")
     }
   }
+  /** Fails when any response element matches any listed element. Matching uses [[assertResponse]],
+    * so a listed object follows `full_compare`.
+    */
+  private def assertNotContains(
+    actual: List[Any], unexpected: List[Any], path: String, fullCompare: Boolean,
+  ): Unit =
+    for (u <- unexpected; a <- actual)
+      if (tryAssertResponse(a, u, path, fullCompare).isDefined)
+        sys.error(s"$path: Array should not contain $u. Found: $a")
   /** JSON bodies are kept as raw strings only when the expected value is an ordinary string,
     * not a `size(...)` check (which must see the decoded array). A capture directive is
     * stripped first, so `-> name = size(3)` is decoded, while a capture without comparison
@@ -328,6 +348,17 @@ abstract class BusinessScenariosBaseSpecs(val scenarioPaths: String*)
               case Some(actualElements) =>
                 val captures = matchContains(actualElements, expectedElements, path, fullCompare)
                 capture.fold(captures)(key => captures + (key -> a))
+            }
+        }
+      case (a, NotContainsExpectation(value, capture)) =>
+        asList(value) match {
+          case None => err(s"not_contains() value $value should be a list")
+          case Some(unexpected) =>
+            asList(a) match {
+              case None => err(s"Element $a should be an array to match not_contains()")
+              case Some(actualElements) =>
+                assertNotContains(actualElements, unexpected, path, fullCompare)
+                capture.fold(Map.empty[String, Any])(key => Map(key -> a))
             }
         }
       case (a, Capture(key, expectation)) if captureAllowed =>

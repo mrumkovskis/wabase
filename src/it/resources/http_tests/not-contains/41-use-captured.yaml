@@ -1,0 +1,6 @@
+path:       /echo
+method:     POST
+request:
+  roles: <- excluded
+response:
+  roles: [guest, admin]

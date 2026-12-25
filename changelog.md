@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Business scenario YAML tests support `not_contains()` array checks at response and field
+level. No element of the array may match any listed element. An empty array passes, and so
+does an empty list. Optional capture uses the same arrow: `-> excluded = not_contains()`.
+Documented in `docs/business-scenarios.md`.
+
 ## [9.0.0] - 2026-12-25
 OpenAPI schemas for date and time fields follow the mojoz scala class when the type def has one.
 `java.time.LocalDateTime`, `java.sql.Timestamp`, and `java.util.Date` are strings with a pattern

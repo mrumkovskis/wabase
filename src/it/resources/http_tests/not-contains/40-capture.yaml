@@ -1,0 +1,7 @@
+path:       /echo
+method:     POST
+request:
+  roles: [guest, admin]
+response:
+  roles:
+    -> excluded = not_contains(): [owner]

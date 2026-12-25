@@ -155,7 +155,7 @@ Scalars compare through `String.valueOf`, so the number `1` matches the string
 Every listed field must be present. With `full_compare: true` (the default), a
 field that is not listed fails the step. `full_compare: false` allows those
 fields. The same rule applies to objects nested in arrays and to objects inside
-`contains()`.
+`contains()` and `not_contains()`.
 
 ```yaml
 full_compare: false
@@ -174,8 +174,9 @@ Nested objects are merged. A value `.del` drops that field from the expectation.
 An array matches an expected list only when the lengths are equal, and then
 only by index. `full_compare` does not change the length or the order.
 `contains()` is the check that allows further elements and ignores order.
+`not_contains()` rejects an array that includes a listed element.
 
-### `not_null()`, `size()`, `contains()`
+### `not_null()`, `size()`, `contains()`, `not_contains()`
 
 These checks can stand for the whole body or for any nested value.
 
@@ -227,6 +228,24 @@ check. When the response value is an object, a field named `contains()` is
 compared as a normal field, and a list in that field keeps the exact length
 and order.
 
+`not_contains()` is a one-entry map. No element of the array may match any
+listed element. An empty array passes, and so does `not_contains(): []`. Order
+does not matter. A listed element matches the same way one `contains()` element
+matches, including a partial object when `full_compare` is false. Pair it with
+a `contains()` step when the array must also be non-empty.
+
+```yaml
+response:
+  not_contains():
+    - email: nora@example.com
+    - email: rita@example.com
+```
+
+`-> excluded = not_contains():` captures the whole array when none of the listed
+elements match. The value under `not_contains()` must be a list. A response
+value that is not an array fails this check. When the response value is an
+object, a field named `not_contains()` is compared as a normal field.
+
 ### Capture and substitution
 
 An expectation that starts with `->` is a capture. `-> name` stores the value in
@@ -244,6 +263,7 @@ checks above.
 | `-> captured_token = not_null()` | The non-null value. |
 | `-> captured_items = size(3)` | The array. |
 | `-> captured_roles = contains()` | The whole array, as a key: `-> captured_roles = contains():`. |
+| `-> excluded = not_contains()` | The whole array, as a key: `-> excluded = not_contains():`. |
 
 ```yaml
 response:

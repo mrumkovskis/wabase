@@ -1,0 +1,10 @@
+full_compare: false
+path:       /echo
+method:     POST
+request:
+  - code: p1
+    name: John
+    surname: Doe
+response:
+  not_contains():
+    - code: p2
